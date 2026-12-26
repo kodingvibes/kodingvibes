@@ -71,7 +71,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
 
   const getTagColor = (value: string) => {
     const groupTag = groupTagsFormatted.find(t => t.value === value)
-    return groupTag ? 'text-white dark:text-white' : 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300'
+    return groupTag ? 'text-white dark:text-white' : 'bg-muted text-foreground'
   }
 
   return (
@@ -110,13 +110,13 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
           onClick={() => setIsOpen(!isOpen)}
           disabled={selectedTags.length >= maxTags}
           aria-expanded={isOpen}
-          className="w-full flex items-center gap-2 px-4 py-2.5 border border-input rounded-lg bg-background text-sm hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="btn btn-outline w-full justify-start font-normal"
         >
           <Tag className="h-4 w-4 text-muted-foreground" />
           <span className="text-muted-foreground">
             {selectedTags.length >= maxTags 
               ? `Máximo ${maxTags} tags` 
-              : 'Agregar tags...'}
+              : 'Agregar tags'}
           </span>
         </button>
 
@@ -130,7 +130,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
                 aria-label="Buscar tags"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+                className="field text-sm"
                 autoFocus
               />
             </div>
@@ -145,7 +145,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
                 </div>
               ) : (
                 <div>
-                  <div className="px-3 py-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  <div className="px-3 py-1 text-xs font-semibold text-muted-foreground">
                     Tags del Canal
                   </div>
                   {filteredTags.map(tag => (

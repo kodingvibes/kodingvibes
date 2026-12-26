@@ -2,107 +2,257 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Canales RGB sueltos, no hex: Tailwind necesita componerlos con la opacidad.
+   Con var(--x) en hex, clases como bg-muted/50 no generaban ningún color. */
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --card: #ffffff;
-  --card-foreground: #0f172a;
-  --primary: #6366f1;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #64748b;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #6366f1;
-  --radius: 0.75rem;
+  --background: 243 242 247;
+  --foreground: 30 26 43;
+  --card: 255 255 255;
+  --card-foreground: 30 26 43;
+  --primary: 100 56 214;
+  --primary-foreground: 255 255 255;
+  --secondary: 233 231 240;
+  --secondary-foreground: 30 26 43;
+  --muted: 233 231 240;
+  --muted-foreground: 98 92 117;
+  --border: 223 220 232;
+  --input: 202 197 216;
+  --ring: 100 56 214;
+  --destructive: 190 32 46;
+  --success: 23 116 69;
+  --up: 184 46 18;
+  --down: 38 92 200;
+  --radius: 0.625rem;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .dark {
-  --background: #0f172a;
-  --foreground: #f8fafc;
-  --card: #1e293b;
-  --card-foreground: #f8fafc;
-  --primary: #818cf8;
-  --primary-foreground: #0f172a;
-  --secondary: #1e293b;
-  --secondary-foreground: #f8fafc;
-  --muted: #334155;
-  --muted-foreground: #94a3b8;
-  --border: #334155;
-  --input: #334155;
-  --ring: #818cf8;
-}
-
-* {
-  border-color: var(--border);
-}
-
-body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  --background: 20 18 28;
+  --foreground: 236 233 245;
+  --card: 28 25 40;
+  --card-foreground: 236 233 245;
+  --primary: 173 146 255;
+  --primary-foreground: 24 16 48;
+  --secondary: 42 38 58;
+  --secondary-foreground: 236 233 245;
+  --muted: 42 38 58;
+  --muted-foreground: 163 156 184;
+  --border: 48 43 65;
+  --input: 74 68 98;
+  --ring: 173 146 255;
+  --destructive: 255 122 128;
+  --success: 98 205 146;
+  --up: 255 132 102;
+  --down: 124 167 255;
 }
 
 @layer base {
   * {
     @apply border-border;
   }
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     @apply bg-background text-foreground antialiased;
-    font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+    overflow-wrap: break-word;
+    font-family: var(--font-body), system-ui, -apple-system, sans-serif;
   }
-  html {
-    font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  h1, h2, h3 {
+    text-wrap: balance;
+    overflow-wrap: anywhere;
   }
+  :focus-visible {
+    outline: 2px solid rgb(var(--ring));
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: rgb(var(--primary) / 0.25);
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold whitespace-nowrap;
+    transition: background-color 150ms, border-color 150ms, color 150ms, transform 150ms var(--ease-out);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  /* Botones de subir archivo: el foco lo tiene un input oculto. */
+  label.btn {
+    @apply relative cursor-pointer;
+  }
+  label.btn:focus-within,
+  .peer:focus-visible + label.btn {
+    outline: 2px solid rgb(var(--ring));
+    outline-offset: 2px;
+  }
+  .btn:disabled {
+    @apply opacity-50 cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply bg-primary text-primary-foreground;
+  }
+  .btn-primary:hover:not(:disabled) {
+    @apply bg-primary/90;
+  }
+  .btn-quiet {
+    @apply bg-muted text-foreground;
+  }
+  .btn-quiet:hover:not(:disabled) {
+    @apply bg-input/60;
+  }
+  .btn-outline {
+    @apply border border-input bg-card text-foreground;
+  }
+  .btn-outline:hover:not(:disabled) {
+    @apply bg-muted;
+  }
+  .btn-danger {
+    @apply bg-destructive text-white;
+  }
+  .dark .btn-danger {
+    @apply text-background;
+  }
+  .btn-danger:hover:not(:disabled) {
+    @apply bg-destructive/90;
+  }
+  .field {
+    @apply w-full rounded-lg border border-input bg-card px-3 py-2.5 text-foreground transition-colors placeholder:text-muted-foreground;
+  }
+  .field:focus {
+    @apply border-primary;
+  }
+  .field:disabled {
+    @apply opacity-60;
+  }
+  .icon-btn {
+    @apply inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground;
+    transition: background-color 150ms, color 150ms, transform 150ms var(--ease-out);
+  }
+  .icon-btn:hover {
+    @apply bg-muted text-foreground;
+  }
+  .icon-btn:active {
+    transform: scale(0.92);
+  }
+  .menu {
+    @apply rounded-xl border border-border bg-card p-1.5 text-foreground;
+    box-shadow: 0 12px 32px -8px rgb(30 26 43 / 0.28);
+    animation: menu-in 160ms var(--ease-out);
+    transform-origin: top right;
+  }
+  .menu-item {
+    @apply flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground transition-colors;
+  }
+  .menu-item:hover {
+    @apply bg-muted;
+  }
+  .skeleton {
+    @apply rounded-lg bg-muted;
+    animation: skeleton 1.4s ease-in-out infinite alternate;
+  }
+}
+
+/* El plugin de tipografía trae sus grises; aquí manda la tinta del tema. */
+.markdown.prose {
+  --tw-prose-body: rgb(var(--foreground));
+  --tw-prose-bold: rgb(var(--foreground));
+  --tw-prose-headings: rgb(var(--foreground));
+  --tw-prose-links: rgb(var(--primary));
+  --tw-prose-invert-body: rgb(var(--foreground));
+  --tw-prose-invert-bold: rgb(var(--foreground));
+  --tw-prose-invert-headings: rgb(var(--foreground));
+  --tw-prose-invert-links: rgb(var(--primary));
+  overflow-wrap: anywhere;
 }
 
 @layer utilities {
-  .text-balance {
-    text-wrap: balance;
+  .font-display {
+    font-family: var(--font-display), var(--font-body), system-ui, sans-serif;
+    letter-spacing: -0.03em;
   }
-  
-  .gradient-text {
-    @apply bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 bg-clip-text text-transparent;
+  .no-scrollbar {
+    scrollbar-width: none;
   }
-  
-  .glass {
-    @apply bg-white/80 dark:bg-slate-900/80 backdrop-blur-md;
-  }
-  
-  .hover-lift {
-    @apply transition-all duration-300 hover:-translate-y-1 hover:shadow-lg;
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }
 
-/* Smooth scrolling */
-html {
-  scroll-behavior: smooth;
+/* ---- Movimiento: responde a una acción, no decora ---- */
+
+@keyframes menu-in {
+  from { opacity: 0; transform: scale(0.95) translateY(-6px); }
+}
+@keyframes fade {
+  from { opacity: 0; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(16px); }
+}
+@keyframes skeleton {
+  from { opacity: 1; }
+  to { opacity: 0.45; }
+}
+@keyframes roll-up {
+  from { opacity: 0; transform: translateY(80%); }
+}
+@keyframes roll-down {
+  from { opacity: 0; transform: translateY(-80%); }
+}
+@keyframes vote-pop {
+  0% { transform: scale(0.7); }
+  100% { transform: scale(1); }
+}
+@keyframes nav-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.9); }
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+.fade-in { animation: fade 180ms ease-out; }
+.dialog-in { animation: dialog-in 220ms var(--ease-out); }
+.toast-in { animation: toast-in 240ms var(--ease-out); }
+.roll-up { animation: roll-up 220ms var(--ease-out); }
+.roll-down { animation: roll-down 220ms var(--ease-out); }
+.vote-pop { animation: vote-pop 280ms var(--ease-spring); }
+
+/* Aparece solo si la página tarda más de 120 ms en responder. */
+.nav-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 300;
+  height: 3px;
+  background: rgb(var(--primary));
+  transform-origin: left;
+  pointer-events: none;
+  animation: nav-progress 6s cubic-bezier(0.1, 0.8, 0.2, 1) 120ms backwards;
 }
 
-::-webkit-scrollbar-track {
-  background: var(--muted);
+/* El cambio de tema se extiende desde el botón (ver theme-provider). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
-::-webkit-scrollbar-thumb {
-  background: var(--muted-foreground);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--foreground);
-}
-
-/* Focus styles */
-:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -1,7 +1,9 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { toast } from '@/lib/feedback'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
 import { Check, X, Loader2, ArrowLeft, Clock, Shield, User as UserIcon } from 'lucide-react'
@@ -43,7 +45,7 @@ export default function GroupRequestsAdminPage() {
         .single()
 
       if (!userData?.is_admin) {
-        alert('No tienes permisos para acceder a esta página')
+        toast.error('No tienes permisos para acceder a esta página')
         router.push('/')
         return
       }
@@ -82,10 +84,10 @@ export default function GroupRequestsAdminPage() {
 
       // Remove from list
       setRequests(prev => prev.filter(r => r.id !== requestId))
-      alert('Canal aprobado exitosamente')
+      toast.success('Canal aprobado')
     } catch (error) {
       console.error('Error approving request:', error)
-      alert(getDbErrorMessage(error, 'Error al aprobar el canal'))
+      toast.error(getDbErrorMessage(error, 'Error al aprobar el canal'))
     } finally {
       setProcessingId(null)
     }
@@ -95,7 +97,7 @@ export default function GroupRequestsAdminPage() {
     if (!userId) return
     
     if (!rejectionReason.trim()) {
-      alert('Por favor proporciona un motivo de rechazo')
+      toast.error('Por favor proporciona un motivo de rechazo')
       return
     }
 
@@ -114,10 +116,10 @@ export default function GroupRequestsAdminPage() {
       setRequests(prev => prev.filter(r => r.id !== requestId))
       setShowRejectionModal(null)
       setRejectionReason('')
-      alert('Solicitud rechazada')
+      toast.success('Solicitud rechazada')
     } catch (error) {
       console.error('Error rejecting request:', error)
-      alert(getDbErrorMessage(error, 'Error al rechazar la solicitud'))
+      toast.error(getDbErrorMessage(error, 'Error al rechazar la solicitud'))
     } finally {
       setProcessingId(null)
     }
@@ -188,7 +190,7 @@ export default function GroupRequestsAdminPage() {
                       <h3 className="text-lg font-semibold text-foreground">
                         {request.name}
                       </h3>
-                      <span className="px-2 py-0.5 bg-yellow-100 text-yellow-800 rounded-full text-xs font-medium">
+                      <span className="px-2 py-0.5 bg-up/10 text-up rounded-full text-xs font-medium">
                         Pendiente
                       </span>
                     </div>
@@ -203,7 +205,6 @@ export default function GroupRequestsAdminPage() {
                         <UserIcon className="h-3.5 w-3.5" />
                          Solicitado por: {request.requester?.name || request.requester?.username || 'usuario'}
                       </span>
-                      <span>•</span>
                       <span>
                         {new Date(request.created_at).toLocaleDateString('es-ES', {
                           day: 'numeric',
@@ -211,8 +212,7 @@ export default function GroupRequestsAdminPage() {
                           year: 'numeric'
                         })}
                       </span>
-                      <span>•</span>
-                      <span className={request.is_public ? 'text-green-600' : 'text-orange-600'}>
+                      <span className={request.is_public ? 'text-success' : 'text-up'}>
                         {request.is_public ? 'Público' : 'Privado'}
                       </span>
                     </div>
@@ -223,7 +223,7 @@ export default function GroupRequestsAdminPage() {
                   <button
                     onClick={() => handleApprove(request.id)}
                     disabled={processingId === request.id}
-                    className="inline-flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-green-700 disabled:opacity-50 transition-colors"
+                    className="btn btn-primary"
                   >
                     {processingId === request.id ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -235,7 +235,7 @@ export default function GroupRequestsAdminPage() {
                   <button
                     onClick={() => setShowRejectionModal(request.id)}
                     disabled={processingId === request.id}
-                    className="inline-flex items-center gap-2 bg-red-100 text-red-700 px-4 py-2 rounded-lg font-medium hover:bg-red-200 disabled:opacity-50 transition-colors"
+                    className="btn btn-outline"
                   >
                     <X className="h-4 w-4" />
                     Rechazar
@@ -248,20 +248,23 @@ export default function GroupRequestsAdminPage() {
 
         {/* Rejection Modal */}
         {showRejectionModal && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-            <div className="bg-background rounded-xl p-6 max-w-md w-full">
-              <h3 className="text-lg font-semibold text-foreground mb-4">
-                Rechazar solicitud
-              </h3>
-              <p className="text-sm text-muted-foreground mb-4">
-                Por favor proporciona un motivo para rechazar esta solicitud. 
-                Esto ayudará al solicitante a entender la decisión.
-              </p>
+          <Dialog
+            title="Rechazar solicitud"
+            dismissible={false}
+            onClose={() => {
+              setShowRejectionModal(null)
+              setRejectionReason('')
+            }}
+          >
+            <p className="mb-4 mt-2 text-sm text-muted-foreground">
+              Quien la envió verá el motivo.
+            </p>
               <textarea
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
-                placeholder="Motivo del rechazo..."
-                className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all resize-none mb-4"
+                aria-label="Motivo del rechazo"
+                placeholder="Motivo del rechazo"
+                className="field resize-none mb-4"
                 rows={3}
               />
               <div className="flex justify-end gap-2">
@@ -270,20 +273,19 @@ export default function GroupRequestsAdminPage() {
                     setShowRejectionModal(null)
                     setRejectionReason('')
                   }}
-                  className="px-4 py-2 text-muted-foreground hover:text-foreground transition-colors"
+                  className="btn btn-outline"
                 >
                   Cancelar
                 </button>
                 <button
                   onClick={() => handleReject(showRejectionModal)}
                   disabled={!rejectionReason.trim()}
-                  className="px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 disabled:opacity-50 transition-colors"
+                  className="btn btn-danger"
                 >
                   Confirmar rechazo
                 </button>
               </div>
-            </div>
-          </div>
+          </Dialog>
         )}
       </div>
     </main>

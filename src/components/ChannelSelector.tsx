@@ -21,12 +21,10 @@ export default function ChannelSelector({
   disabled = false,
   error,
 }: ChannelSelectorProps) {
-  const selectedGroup = groups.find((g) => g.id === selectedGroupId)
-
   if (groups.length === 0) {
     return (
-      <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-        <p className="text-sm text-yellow-800">
+      <div className="p-4 bg-up/10 border border-up/30 rounded-lg">
+        <p className="text-sm text-up">
           No tienes acceso a ningún canal.{' '}
           <Link href="/channels" className="underline ml-1">
             Explora los canales disponibles
@@ -37,7 +35,7 @@ export default function ChannelSelector({
   }
 
   return (
-    <div className="relative">
+    <div className="mb-5">
       <ChannelPicker
         channels={groups}
         selectedChannelId={selectedGroupId}
@@ -50,20 +48,6 @@ export default function ChannelSelector({
         error={error}
         allowAll={false}
       />
-
-      {selectedGroup && !error && (
-        <p className="text-xs text-muted-foreground mt-2">
-          Publicando en: <span className="font-medium text-foreground">{selectedGroup.name}</span>
-          {selectedGroup.slug !== 'general' && (
-            <Link
-              href={`/channel/${selectedGroup.slug}`}
-              className="ml-2 text-primary hover:underline"
-            >
-              Ver canal
-            </Link>
-          )}
-        </p>
-      )}
     </div>
   )
 }

@@ -4,9 +4,12 @@ import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { useEffect, useState, useCallback } from 'react'
 import MarkdownContent from './MarkdownContent'
-import { Send, CornerDownRight, ArrowBigUp, ArrowBigDown, Eye, MoreVertical, Shield, Trash2 } from 'lucide-react'
+import VoteControl from './VoteControl'
+import { UserAvatar } from './ui/Avatar'
+import { Send, Eye, MoreVertical, Trash2 } from 'lucide-react'
+import { confirmAction, requireAuth, toast } from '@/lib/feedback'
+import { plural, timeAgo } from '@/lib/format'
 import { validateString, checkUserRateLimit } from '@/lib/security/validation'
-import Image from 'next/image'
 import { Link } from '@/i18n/navigation'
 import { getPublicProfileHref } from '@/lib/profile'
 
@@ -64,6 +67,10 @@ const isHiddenByVotes = (comment: Comment) => comment.vote_count < 0 && !comment
 const flattenComments = (comments: Comment[]): Comment[] =>
   comments.flatMap(comment => [comment, ...flattenComments(comment.replies || [])])
 
+// Pasado el tercer nivel no se sangra más: en móvil no quedaría ancho para leer.
+const threadClass = (depth: number) =>
+  depth <= 3 ? 'ml-2.5 border-l-2 border-border pl-4 sm:ml-3 sm:pl-6' : ''
+
 // The text lives here and not in CommentSection so that typing a reply does not
 // re-render the whole thread.
 const ReplyForm = ({
@@ -81,14 +88,15 @@ const ReplyForm = ({
         e.preventDefault()
         onSubmit(content)
       }}
-      className="mt-3 animate-slide-up"
+      className="fade-in mt-3"
     >
       <textarea
         value={content}
         onChange={(e) => setContent(e.target.value)}
-        placeholder="Escribe tu respuesta... (soporta Markdown)"
+        placeholder="Escribe tu respuesta"
+        autoFocus
         aria-label="Tu respuesta"
-        className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent text-sm resize-none"
+        className="field resize-y"
         rows={3}
         required
       />
@@ -96,7 +104,7 @@ const ReplyForm = ({
         <button
           type="submit"
           disabled={loading || !content.trim()}
-          className="bg-primary text-primary-foreground px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 flex items-center gap-2 transition-opacity"
+          className="btn btn-primary"
         >
           <Send className="h-4 w-4" />
           Responder
@@ -125,163 +133,87 @@ const CommentItem = ({
   children
 }: CommentItemProps) => {
   const [menuOpen, setMenuOpen] = useState(false)
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString)
-    const now = new Date()
-    const diff = now.getTime() - date.getTime()
-
-    const hours = Math.floor(diff / (1000 * 60 * 60))
-    const days = Math.floor(hours / 24)
-
-    if (days > 0) return `hace ${days} día${days > 1 ? 's' : ''}`
-    if (hours > 0) return `hace ${hours} hora${hours > 1 ? 's' : ''}`
-    return 'hace unos minutos'
-  }
-
-  const userVote = userVotes.get(comment.id)
   const voteDisabled = voteLoading === comment.id || !votesReady
   const isDeleting = deletingId === comment.id
-  const avatarUrl = comment.users?.avatar_url || null
   const profileHref = getPublicProfileHref(comment.users?.username, comment.user_id)
   const isOwner = currentUserId === comment.user_id
   const canModerate = isAdmin || isOwner
   const isDeleted = comment.is_deleted === true
 
+  const author = `@${comment.users?.username || comment.users?.name || 'anónimo'}`
+
+  const handleDelete = async () => {
+    setMenuOpen(false)
+    const confirmed = await confirmAction(
+      isOwner ? '¿Eliminar tu comentario?' : '¿Eliminar este comentario como administrador?'
+    )
+    if (confirmed) onDelete(comment.id)
+  }
+
   return (
-    <div className={`${depth > 0 ? 'ml-6 sm:ml-8 border-l-2 border-border pl-4' : ''}`}>
-      <div className={`bg-muted/50 rounded-xl p-4 mb-3 ${dimmed ? 'opacity-50' : ''}`}>
-        <div className="flex items-start gap-3">
-          <div className="flex flex-col items-center gap-1 shrink-0">
-            <button
-              onClick={() => onVote(comment.id, 1)}
+    <div className={depth > 0 ? threadClass(depth) : ''}>
+      <div className={`py-4 ${dimmed || isDeleting ? 'opacity-50' : ''}`}>
+        <div className="mb-1.5 flex items-center gap-2 text-sm text-muted-foreground">
+          <Link href={profileHref} prefetch={false} className="inline-flex items-center gap-2 font-semibold text-foreground hover:underline">
+            <UserAvatar name={author} src={comment.users?.avatar_url} />
+            {author}
+          </Link>
+          <time dateTime={comment.created_at}>{timeAgo(comment.created_at)}</time>
+        </div>
+
+        {isDeleted ? (
+          <p className="text-sm text-muted-foreground">Comentario eliminado</p>
+        ) : (
+          <MarkdownContent content={comment.content} />
+        )}
+
+        {!isDeleted && (
+          <div className="mt-2 flex items-center gap-2">
+            <VoteControl
+              size="sm"
+              votes={comment.vote_count}
+              userVote={userVotes.get(comment.id) ?? null}
+              onVote={(value) => onVote(comment.id, value)}
               disabled={voteDisabled}
-              aria-label="Votar a favor"
-              aria-pressed={userVote === 1}
-              className={`p-1 rounded-lg transition-all ${
-                userVote === 1
-                  ? 'text-indigo-600 bg-indigo-100 dark:bg-indigo-900/30'
-                  : 'text-muted-foreground hover:bg-muted'
-              }`}
-            >
-              <ArrowBigUp className="h-5 w-5" />
-            </button>
-
-            <span className={`text-xs font-bold min-w-[1.5rem] text-center ${
-              userVote === 1 ? 'text-indigo-600' : userVote === -1 ? 'text-rose-600' : ''
-            }`}>
-              {comment.vote_count}
-            </span>
-
-            <button
-              onClick={() => onVote(comment.id, -1)}
-              disabled={voteDisabled}
-              aria-label="Votar en contra"
-              aria-pressed={userVote === -1}
-              className={`p-1 rounded-lg transition-all ${
-                userVote === -1
-                  ? 'text-rose-600 bg-rose-100 dark:bg-rose-900/30'
-                  : 'text-muted-foreground hover:bg-muted'
-              }`}
-            >
-              <ArrowBigDown className="h-5 w-5" />
-            </button>
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
-              <Link href={profileHref} prefetch={false} className="inline-flex items-center gap-2 rounded-md hover:opacity-90 transition-opacity">
-                {avatarUrl ? (
-                  <Image
-                    src={avatarUrl}
-                    alt=""
-                    width={24}
-                    height={24}
-                    className="w-6 h-6 rounded-full object-cover"
-                  />
-                ) : (
-                  <div className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-semibold text-xs">
-                    {(comment.users?.name || 'A').charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <span className="font-medium text-foreground">
-                  @{comment.users?.username || comment.users?.name || 'anónimo'}
-                </span>
-              </Link>
-              <span>•</span>
-              <span>{formatDate(comment.created_at)}</span>
-            </div>
-
-            <div className="text-foreground text-sm">
-              {isDeleted ? (
-                <p className="italic text-muted-foreground text-sm">[Comentario eliminado]</p>
-              ) : (
-                <MarkdownContent content={comment.content} />
-              )}
-            </div>
-
-            <div className="mt-3 flex items-center gap-3">
-              {currentUserId && !isDeleted && (
+            />
+            {currentUserId && (
+              <button
+                onClick={() => onReplyClick(comment.id)}
+                aria-expanded={replyTo === comment.id}
+                className="rounded-lg px-2.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {replyTo === comment.id ? 'Cancelar' : 'Responder'}
+              </button>
+            )}
+            {canModerate && (
+              <div className="relative">
                 <button
-                  onClick={() => onReplyClick(comment.id)}
-                  className="text-xs text-muted-foreground hover:text-primary font-medium transition-colors"
+                  onClick={() => setMenuOpen((open) => !open)}
+                  className="icon-btn h-8 w-8"
+                  aria-label="Opciones del comentario"
+                  aria-expanded={menuOpen}
                 >
-                  {replyTo === comment.id ? 'Cancelar' : 'Responder'}
+                  <MoreVertical className="h-4 w-4" />
                 </button>
-              )}
-
-              {canModerate && !isDeleted && (
-                <div className="relative ml-auto">
-                  <button
-                    onClick={() => setMenuOpen(menuOpen => !menuOpen)}
-                    className="p-1 rounded-md hover:bg-muted text-muted-foreground transition-colors"
-                    aria-label="Opciones del comentario"
-                    title="Moderar comentario"
-                  >
-                    <MoreVertical className="h-4 w-4" />
-                  </button>
-
-                  {menuOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setMenuOpen(false)}
-                        aria-hidden
-                      />
-                      <div className="absolute right-0 mt-1 w-44 bg-card border border-border rounded-lg shadow-lg py-1 z-50 animate-fade-in">
-                        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-muted-foreground border-b border-border flex items-center gap-1">
-                          {isAdmin && (
-                            <Shield className="h-3 w-3 text-purple-600" />
-                          )}
-                          <span>{isAdmin ? 'Moderación admin' : 'Tus comentarios'}</span>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setMenuOpen(false)
-                            const confirmMsg = isAdmin && !isOwner
-                              ? '¿Eliminar este comentario como administrador? Esta acción lo ocultará.'
-                              : '¿Eliminar este comentario? Esta acción lo ocultará.'
-                            if (confirm(confirmMsg)) {
-                              onDelete(comment.id)
-                            }
-                          }}
-                          disabled={isDeleting}
-                          className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 transition-colors"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                          <span>{isDeleting ? 'Eliminando...' : 'Eliminar'}</span>
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {replyTo === comment.id && (
-              <ReplyForm loading={loading} onSubmit={(content) => onSubmitReply(content, comment.id)} />
+                {menuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden />
+                    <div className="menu absolute right-0 z-50 mt-1 w-40">
+                      <button onClick={handleDelete} disabled={isDeleting} className="menu-item text-destructive">
+                        <Trash2 className="h-4 w-4" />
+                        Eliminar
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             )}
           </div>
-        </div>
+        )}
+
+        {replyTo === comment.id && (
+          <ReplyForm loading={loading} onSubmit={(content) => onSubmitReply(content, comment.id)} />
+        )}
       </div>
 
       {children}
@@ -301,19 +233,14 @@ const HiddenComment = ({
   children?: React.ReactNode
 }) => {
   return (
-    <div className={`${depth > 0 ? 'ml-6 sm:ml-8 border-l-2 border-border pl-4' : ''}`}>
-      <div className="bg-muted/30 rounded-xl p-3 mb-3 flex items-center gap-3">
-        <button
-          onClick={() => onShow(comment.id)}
-          className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <Eye className="h-4 w-4" />
-          <span>Mostrar comentario oculto</span>
-          <span className="text-xs bg-muted-foreground/20 px-2 py-0.5 rounded-full">
-            {comment.vote_count} votos
-          </span>
-        </button>
-      </div>
+    <div className={depth > 0 ? threadClass(depth) : ''}>
+      <button
+        onClick={() => onShow(comment.id)}
+        className="flex items-center gap-2 py-3 text-sm text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <Eye className="h-4 w-4" />
+        Mostrar comentario con {plural(comment.vote_count, 'voto')}
+      </button>
 
       {children}
     </div>
@@ -322,6 +249,7 @@ const HiddenComment = ({
 
 export default function CommentSection({ postId, isAdmin, currentUserId }: CommentSectionProps) {
   const [comments, setComments] = useState<Comment[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [newComment, setNewComment] = useState('')
   const [replyTo, setReplyTo] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -407,6 +335,7 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
         })
 
         setComments(rootComments)
+        setLoaded(true)
       }
     } catch (err) {
       console.error('Unexpected error fetching comments:', err)
@@ -419,66 +348,59 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
     fetchUserVotes()
   }, [fetchComments, fetchUserVotes])
 
+  const setUserVote = (commentId: string, value: number | null) => {
+    setUserVotes(prev => {
+      const next = new Map(prev)
+      if (value === null) next.delete(commentId)
+      else next.set(commentId, value)
+      return next
+    })
+  }
+
   const handleVote = async (commentId: string, value: number) => {
     if (!currentUserId) {
-      alert('Debes iniciar sesión para votar')
+      requireAuth()
       return
     }
 
+    // Se pinta antes de que responda el servidor y se deshace si falla.
+    const previous = userVotes.get(commentId) ?? null
+    const next = previous === value ? null : value
+    const diff = (next ?? 0) - (previous ?? 0)
     setVoteLoading(commentId)
+    setUserVote(commentId, next)
+    updateCommentVoteCount(commentId, diff)
+
+    const undo = (message: string) => {
+      setUserVote(commentId, previous)
+      updateCommentVoteCount(commentId, -diff)
+      toast.error(message)
+    }
 
     try {
-      const currentVote = userVotes.get(commentId)
+      const { error: voteError } = next === null
+        ? await supabase
+            .from('comment_votes')
+            .delete()
+            .eq('comment_id', commentId)
+            .eq('user_id', currentUserId)
+        : await supabase
+            .from('comment_votes')
+            .upsert({
+              comment_id: commentId,
+              user_id: currentUserId,
+              value: next,
+            }, {
+              onConflict: 'user_id,comment_id'
+            })
 
-      if (currentVote === value) {
-        const { error: deleteError } = await supabase
-          .from('comment_votes')
-          .delete()
-          .eq('comment_id', commentId)
-          .eq('user_id', currentUserId)
-
-        if (deleteError) {
-          console.error('Error removing vote:', deleteError)
-          alert(getDbErrorMessage(deleteError, 'No se pudo registrar tu voto'))
-          return
-        }
-
-        setUserVotes(prev => {
-          const newMap = new Map(prev)
-          newMap.delete(commentId)
-          return newMap
-        })
-
-        updateCommentVoteCount(commentId, -value)
-      } else {
-        const { error: upsertError } = await supabase
-          .from('comment_votes')
-          .upsert({
-            comment_id: commentId,
-            user_id: currentUserId,
-            value: value,
-          }, {
-            onConflict: 'user_id,comment_id'
-          })
-
-        if (upsertError) {
-          console.error('Error upserting vote:', upsertError)
-          alert(getDbErrorMessage(upsertError, 'No se pudo registrar tu voto'))
-          return
-        }
-
-        setUserVotes(prev => {
-          const newMap = new Map(prev)
-          newMap.set(commentId, value)
-          return newMap
-        })
-
-        const voteDiff = currentVote ? value - currentVote : value
-        updateCommentVoteCount(commentId, voteDiff)
+      if (voteError) {
+        console.error('Error voting:', voteError)
+        undo(getDbErrorMessage(voteError, 'No se pudo registrar tu voto'))
       }
     } catch (err) {
       console.error('Error voting:', err)
-      alert('No se pudo registrar tu voto')
+      undo('No se pudo registrar tu voto')
     } finally {
       setVoteLoading(null)
     }
@@ -505,12 +427,12 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
 
   const handleSubmit = async (content: string, parentId?: string) => {
     if (!currentUserId) {
-      alert('Debes iniciar sesión para comentar')
+      requireAuth()
       return
     }
 
     if (!checkUserRateLimit(currentUserId, 'comment', 5, 60000)) {
-      alert('Has alcanzado el límite de comentarios. Por favor espera un momento.')
+      toast.error('Has alcanzado el límite de comentarios. Por favor espera un momento.')
       return
     }
 
@@ -520,7 +442,7 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
     })
 
     if (!validation.valid) {
-      alert(`Error de validación: ${validation.error}`)
+      toast.error(validation.error)
       return
     }
 
@@ -536,7 +458,7 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
 
       if (insertError) {
         console.error('Error creating comment:', insertError)
-        alert(getDbErrorMessage(insertError, 'Error al crear el comentario'))
+        toast.error(getDbErrorMessage(insertError, 'Error al crear el comentario'))
       } else {
         if (parentId) {
           setReplyTo(null)
@@ -547,7 +469,7 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
       }
     } catch (err) {
       console.error('Unexpected error creating comment:', err)
-      alert('Error al crear el comentario')
+      toast.error('Error al crear el comentario')
     } finally {
       setLoading(false)
     }
@@ -559,7 +481,7 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
 
   const handleDeleteComment = async (commentId: string) => {
     if (!currentUserId) {
-      alert('Debes iniciar sesión para eliminar comentarios')
+      requireAuth()
       return
     }
 
@@ -576,19 +498,19 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
 
       if (deleteError) {
         console.error('Error deleting comment:', deleteError)
-        alert(getDbErrorMessage(deleteError, 'Error al eliminar el comentario'))
+        toast.error(getDbErrorMessage(deleteError, 'Error al eliminar el comentario'))
         return
       }
 
       if (!data || data.length === 0) {
-        alert('No se pudo eliminar el comentario (probable problema de permisos).')
+        toast.error('No se pudo eliminar el comentario: no tienes permisos')
         return
       }
 
       await fetchComments()
     } catch (err) {
       console.error('Unexpected error deleting comment:', err)
-      alert('Error al eliminar el comentario')
+      toast.error('Error al eliminar el comentario')
     } finally {
       setDeletingId(null)
     }
@@ -653,54 +575,8 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
   }
 
   return (
-    <div className="mt-8">
-      <h3 className="text-xl font-bold text-foreground mb-6 flex items-center gap-2">
-        Comentarios
-        <span className="bg-muted text-muted-foreground text-sm px-2 py-0.5 rounded-full">
-          {commentCount}
-        </span>
-      </h3>
-
-      {error && (
-        <div className="mb-4 bg-destructive/10 text-destructive rounded-xl p-4 text-center">
-          <p>{error}</p>
-          <button
-            onClick={fetchComments}
-            className="mt-2 text-sm underline hover:no-underline"
-          >
-            Reintentar
-          </button>
-        </div>
-      )}
-
-      {hideableComments.length > 0 && (
-        <div className="mb-4">
-          <button
-            onClick={toggleShowAllHidden}
-            className="text-sm text-muted-foreground hover:text-foreground transition-colors"
-          >
-            {hiddenCount > 0
-              ? `Mostrar ${hiddenCount} comentario${hiddenCount > 1 ? 's' : ''} oculto${hiddenCount > 1 ? 's' : ''}`
-              : 'Ocultar comentarios'
-            }
-          </button>
-        </div>
-      )}
-
-      <div className="space-y-2 mb-8">
-        {comments.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mx-auto mb-3">
-              <CornerDownRight className="h-6 w-6 text-muted-foreground" />
-            </div>
-            <p className="text-muted-foreground">
-              No hay comentarios aún. Sé el primero en comentar.
-            </p>
-          </div>
-        ) : (
-          renderComments(comments)
-        )}
-      </div>
+    <section aria-label="Comentarios">
+      <h2 className="text-xl font-semibold">{loaded ? plural(commentCount, 'comentario') : 'Comentarios'}</h2>
 
       {currentUserId ? (
         <form
@@ -708,36 +584,69 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
             e.preventDefault()
             handleSubmit(newComment)
           }}
-          className="mb-8"
+          className="mt-4 rounded-xl border border-input bg-card transition-colors focus-within:border-primary"
         >
-          <div className="bg-card border border-border rounded-xl p-4">
-            <textarea
-              value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
-              aria-label="Tu comentario"
-              placeholder={`¿Qué opinas? Comparte tu perspectiva...
-Soporta Markdown: **negrita**, *cursiva*, \`código\``}
-              className="w-full p-3 bg-transparent border-none focus:ring-0 resize-none text-foreground placeholder:text-muted-foreground"
-              rows={3}
-              required
-            />
-            <div className="flex justify-end mt-2 pt-2 border-t border-border">
-              <button
-                type="submit"
-                disabled={loading || !newComment.trim()}
-                className="bg-primary text-primary-foreground px-6 py-2 rounded-full font-medium hover:opacity-90 disabled:opacity-50 flex items-center gap-2 transition-opacity"
-              >
-                <Send className="h-4 w-4" />
-                Comentar
-              </button>
-            </div>
+          <textarea
+            value={newComment}
+            onChange={(e) => setNewComment(e.target.value)}
+            aria-label="Tu comentario"
+            placeholder="Escribe un comentario"
+            className="block w-full resize-y bg-transparent p-4 pb-2 placeholder:text-muted-foreground focus:outline-none"
+            rows={3}
+            required
+          />
+          <div className="flex items-center justify-between gap-3 px-3 pb-3 pl-4">
+            <span className="text-sm text-muted-foreground">Admite Markdown</span>
+            <button type="submit" disabled={loading || !newComment.trim()} className="btn btn-primary">
+              {loading ? 'Enviando' : 'Comentar'}
+            </button>
           </div>
         </form>
       ) : (
-        <div className="mb-8 bg-muted/50 rounded-xl p-6 text-center">
-          <p className="text-muted-foreground mb-2">Inicia sesión para participar en la conversación</p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted p-4">
+          <p>Inicia sesión para comentar y votar.</p>
+          <button onClick={requireAuth} className="btn btn-primary">
+            Iniciar sesión
+          </button>
         </div>
       )}
-    </div>
+
+      {error && (
+        <div role="alert" className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-destructive/10 p-4 text-destructive">
+          <p>{error}</p>
+          <button onClick={fetchComments} className="btn btn-outline">
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {hideableComments.length > 0 && (
+        <button
+          onClick={toggleShowAllHidden}
+          className="mt-4 text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {hiddenCount > 0
+            ? `Mostrar ${plural(hiddenCount, 'comentario oculto', 'comentarios ocultos')}`
+            : 'Ocultar comentarios con votos negativos'}
+        </button>
+      )}
+
+      <div className="mt-4">
+        {!loaded && !error ? (
+          <div aria-hidden className="space-y-5 py-4">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2">
+                <div className="skeleton h-5 w-40" />
+                <div className="skeleton h-10" />
+              </div>
+            ))}
+          </div>
+        ) : comments.length === 0 && !error ? (
+          <p className="py-6 text-muted-foreground">Nadie ha comentado todavía. Cuenta qué te parece.</p>
+        ) : (
+          renderComments(comments)
+        )}
+      </div>
+    </section>
   )
 }

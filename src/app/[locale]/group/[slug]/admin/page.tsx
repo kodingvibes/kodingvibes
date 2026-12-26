@@ -1,7 +1,10 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { ChannelIcon } from '@/components/ui/Avatar'
+import { channelColor } from '@/lib/channel-color'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { confirmAction } from '@/lib/feedback'
 import { useParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
@@ -58,7 +61,7 @@ function MemberAvatar({ member }: { member: GroupMember }) {
   }
 
   return (
-    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-white font-semibold text-sm">
+    <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-semibold text-sm">
       {label.charAt(0).toUpperCase()}
     </div>
   )
@@ -367,7 +370,7 @@ export default function GroupAdminPage() {
       setIconPreview(null)
       setBannerPreview(null)
       
-      setSuccess('Configuración del canal actualizada exitosamente')
+      setSuccess('Configuración del canal actualizada')
       setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
       console.error('Error:', err)
@@ -424,7 +427,7 @@ export default function GroupAdminPage() {
       setTags([...tags, data])
       setNewTagName('')
       setNewTagColor('#6366f1')
-      setSuccess('Tag creado exitosamente')
+      setSuccess('Tag creado')
       
       setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
@@ -436,7 +439,7 @@ export default function GroupAdminPage() {
   }
 
   const handleDeleteTag = async (tagId: string) => {
-    if (!confirm('¿Estás seguro de que quieres eliminar este tag?')) {
+    if (!(await confirmAction('¿Eliminar este tag?'))) {
       return
     }
 
@@ -456,7 +459,7 @@ export default function GroupAdminPage() {
       }
 
       setTags(tags.filter(tag => tag.id !== tagId))
-      setSuccess('Tag eliminado exitosamente')
+      setSuccess('Tag eliminado')
       
       setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
@@ -556,7 +559,7 @@ export default function GroupAdminPage() {
       return
     }
 
-    if (!confirm(`¿Estás seguro de que quieres remover a ${getMemberLabel(member)} del canal?`)) {
+    if (!(await confirmAction(`¿Quitar a ${getMemberLabel(member)} del canal?`, 'Quitar'))) {
       return
     }
 
@@ -589,10 +592,10 @@ export default function GroupAdminPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+      <div className="min-h-screen">
         <div className="container mx-auto px-4 py-8">
           <div className="flex items-center justify-center h-64">
-            <div className="text-lg text-gray-600 dark:text-gray-400">Cargando...</div>
+            <div className="text-lg text-muted-foreground">Cargando...</div>
           </div>
         </div>
       </div>
@@ -604,31 +607,25 @@ export default function GroupAdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div className="min-h-screen">
       <div className="container mx-auto px-4 py-8 max-w-4xl">
         {/* Header */}
         <div className="mb-8">
           <Link
             href={`/channel/${slug}`}
-            className="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 mb-4"
+            className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
             Volver al canal
           </Link>
           
           <div className="flex items-center gap-4">
-            <div 
-              className="w-16 h-16 rounded-xl flex items-center justify-center text-white text-2xl font-bold shadow-lg"
-              style={{ backgroundColor: group.color || '#6366f1' }}
-            >
-              {group.name[0].toUpperCase()}
-            </div>
+            <ChannelIcon channel={group} size={64} />
             <div>
-              <h1 className="text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <Settings className="w-8 h-8" />
+              <h1 className="text-2xl font-bold sm:text-3xl">
                 Administrar {group.name}
               </h1>
-                <p className="text-gray-600 dark:text-gray-400 mt-1">
+                <p className="text-muted-foreground mt-1">
                  Gestiona la configuración de tu canal
                 </p>
             </div>
@@ -637,28 +634,28 @@ export default function GroupAdminPage() {
 
         {/* Alerts */}
         {error && (
-          <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-red-800 dark:text-red-200">{error}</p>
+          <div className="mb-6 p-4 bg-destructive/10 border border-destructive/30 rounded-lg flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
+            <p className="text-sm text-destructive">{error}</p>
           </div>
         )}
 
         {success && (
-          <div className="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg flex items-start gap-3">
-            <Check className="w-5 h-5 text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-green-800 dark:text-green-200">{success}</p>
+          <div className="mb-6 p-4 bg-success/10 border border-success/30 rounded-lg flex items-start gap-3">
+            <Check className="w-5 h-5 text-success flex-shrink-0 mt-0.5" />
+            <p className="text-sm text-success">{success}</p>
           </div>
         )}
 
         {/* Tabs */}
-        <div className="mb-6 border-b border-gray-200 dark:border-gray-700">
-          <nav className="flex -mb-px" aria-label="Tabs">
+        <div className="mb-6 border-b border-border">
+          <nav className="no-scrollbar -mb-px flex overflow-x-auto" aria-label="Secciones">
             <button
               onClick={() => setActiveTab('settings')}
-              className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
+              className={`flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-colors ${
                 activeTab === 'settings'
-                  ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
               }`}
             >
               <div className="flex items-center gap-2">
@@ -669,16 +666,16 @@ export default function GroupAdminPage() {
             {canManageTags && (
               <button
                 onClick={() => setActiveTab('tags')}
-                className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
+                className={`flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-colors ${
                   activeTab === 'tags'
-                    ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+                    ? 'border-primary text-primary'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <Tag className="w-4 h-4" />
                   Tags
-                  <span className="ml-1 px-2 py-0.5 text-xs rounded-full bg-gray-200 dark:bg-gray-700">
+                  <span className="ml-1 hidden rounded-full bg-muted px-2 py-0.5 text-xs sm:inline">
                     {tags.length}/10
                   </span>
                 </div>
@@ -687,16 +684,16 @@ export default function GroupAdminPage() {
             {(isCreator || canAddMembers) && (
               <button
                 onClick={() => setActiveTab('moderators')}
-                className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
+                className={`flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-colors ${
                   activeTab === 'moderators'
-                    ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+                    ? 'border-primary text-primary'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4" />
                   Miembros
-                  <span className="ml-1 px-2 py-0.5 text-xs rounded-full bg-gray-200 dark:bg-gray-700">
+                  <span className="ml-1 hidden rounded-full bg-muted px-2 py-0.5 text-xs sm:inline">
                     {members.length}
                   </span>
                 </div>
@@ -707,19 +704,19 @@ export default function GroupAdminPage() {
 
         {/* Settings Tab */}
         {activeTab === 'settings' && (
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+          <div className="bg-card rounded-xl border border-border p-6">
             <div className="flex items-center gap-2 mb-6">
-              <Settings className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-                <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                 Ajustes del Canal
+              <Settings className="w-6 h-6 text-primary" />
+                <h2 className="text-xl font-semibold text-foreground">
+                 Ajustes del canal
                 </h2>
             </div>
 
             <div className="space-y-6">
               {/* Group Name */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Nombre del Canal
+                <label className="block text-sm font-medium text-foreground mb-2">
+                  Nombre del canal
                 </label>
                 <input
                   type="text"
@@ -727,13 +724,13 @@ export default function GroupAdminPage() {
                   onChange={(e) => setGroupName(e.target.value)}
                   placeholder="Nombre del canal"
                   maxLength={100}
-                  className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="field"
                 />
               </div>
 
               {/* Group Description */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-medium text-foreground mb-2">
                   Descripción
                 </label>
                 <textarea
@@ -742,17 +739,17 @@ export default function GroupAdminPage() {
                   placeholder="Descripción del canal"
                   maxLength={500}
                   rows={4}
-                  className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                  className="field resize-none"
                 />
-                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <p className="mt-1 text-xs text-muted-foreground">
                   {groupDescription.length}/500 caracteres
                 </p>
               </div>
 
-              {/* Icono del Canal */}
+              {/* Icono del canal */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Icono del Canal
+                <label className="block text-sm font-medium text-foreground mb-2">
+                  Icono del canal
                 </label>
                 <div className="flex items-start gap-4">
                   {/* Preview */}
@@ -769,7 +766,7 @@ export default function GroupAdminPage() {
                           type="button"
                           onClick={removeIcon}
                           aria-label="Quitar icono"
-                          className="absolute top-1 right-1 z-10 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition-colors"
+                          className="absolute top-1 right-1 z-10 bg-destructive text-white dark:text-background rounded-full p-1 hover:bg-destructive/90 transition-colors"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -777,7 +774,7 @@ export default function GroupAdminPage() {
                     ) : (
                       <div
                         className="w-20 h-20 rounded-xl flex items-center justify-center text-white text-2xl font-bold shadow-lg"
-                        style={{ backgroundColor: groupColor }}
+                        style={{ backgroundColor: channelColor({ color: groupColor, slug }) }}
                       >
                         {groupName ? groupName[0].toUpperCase() : 'G'}
                       </div>
@@ -795,22 +792,22 @@ export default function GroupAdminPage() {
                     />
                     <label
                       htmlFor="icon-upload"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg cursor-pointer transition-colors text-sm font-medium peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500"
+                      className="btn btn-quiet"
                     >
                       <Upload className="w-4 h-4" />
                       Subir icono
                     </label>
-                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                    <p className="mt-2 text-xs text-muted-foreground">
                       Imagen cuadrada. Hasta 5MB. Se reduce y convierte a WebP.
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Banner del Canal */}
+              {/* Banner del canal */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Banner del Canal
+                <label className="block text-sm font-medium text-foreground mb-2">
+                  Banner del canal
                 </label>
                 {bannerPreview || groupBannerUrl ? (
                   <div className="relative mb-2">
@@ -826,7 +823,7 @@ export default function GroupAdminPage() {
                       type="button"
                       onClick={removeBanner}
                       aria-label="Quitar banner"
-                      className="absolute top-2 right-2 z-10 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors"
+                      className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -841,27 +838,27 @@ export default function GroupAdminPage() {
                 />
                 <label
                   htmlFor="banner-upload"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg cursor-pointer transition-colors text-sm font-medium peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500"
+                  className="btn btn-quiet"
                 >
                   <Upload className="w-4 h-4" />
                   {groupBannerUrl ? 'Cambiar banner' : 'Subir banner'}
                 </label>
-                  <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    Imagen wide. Hasta 25MB (GIF, 5MB). Se reduce y convierte a WebP.
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Imagen horizontal. Hasta 25MB (GIF, 5MB). Se reduce y convierte a WebP.
                   </p>
               </div>
 
               {/* Color fallback del Icono */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Color del Icono (fallback)
+                <label className="block text-sm font-medium text-foreground mb-2">
+                  Color del canal
                 </label>
                 <div className="flex items-center gap-3">
                   <input
                     type="color"
                     value={groupColor}
                     onChange={(e) => setGroupColor(e.target.value)}
-                    className="w-12 h-10 rounded-lg cursor-pointer border border-gray-300 dark:border-gray-600"
+                    className="w-12 h-10 rounded-lg cursor-pointer border border-input"
                   />
                   <input
                     type="text"
@@ -869,54 +866,54 @@ export default function GroupAdminPage() {
                     onChange={(e) => setGroupColor(e.target.value)}
                     placeholder="#6366f1"
                     maxLength={7}
-                    className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-sm w-32"
+                    className="px-3 py-2 border border-input rounded-lg bg-card text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary font-mono text-sm w-32"
                   />
                 </div>
-                <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  Color de respaldo cuando no hay icono personalizado.
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Se usa en el icono y la portada cuando no subes imágenes.
                 </p>
               </div>
 
               {/* Slug info (read-only) */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Slug del Canal
+                <label className="block text-sm font-medium text-foreground mb-2">
+                  Dirección del canal
                 </label>
-                <div className="flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-900 border border-gray-300 dark:border-gray-600 rounded-lg">
-                  <code className="text-sm text-gray-900 dark:text-white font-mono">
+                <div className="flex items-center gap-2 px-4 py-2.5 bg-muted border border-input rounded-lg">
+                  <code className="text-sm text-foreground font-mono">
                     {slug}
                   </code>
                 </div>
-                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  El slug del canal no se puede modificar
+                <p className="mt-1 text-xs text-muted-foreground">
+                  No se puede cambiar
                 </p>
               </div>
 
               {/* Post Creation Type */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <label className="block text-sm font-medium text-foreground mb-2">
                   ¿Quién puede crear posts?
                 </label>
                 <select
                   value={groupPostCreationType}
                   onChange={(e) => setGroupPostCreationType(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="field"
                 >
                   <option value="anyone">Todos los miembros</option>
                   <option value="moderators_admins">Solo moderadores y admins</option>
                   <option value="admins_only">Solo admins</option>
                 </select>
-                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Configura quién puede publicar en este canal. Los admins siempre pueden crear posts.
                 </p>
               </div>
 
               {/* Save Button */}
-              <div className="flex justify-end pt-4 border-t border-gray-200 dark:border-gray-700">
+              <div className="flex justify-end pt-4 border-t border-border">
                 <button
                   onClick={handleUpdateGroupSettings}
                   disabled={saving}
-                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 text-white rounded-lg font-medium transition-colors flex items-center gap-2"
+                  className="btn btn-primary"
                 >
                   {saving ? (
                     <>
@@ -926,7 +923,7 @@ export default function GroupAdminPage() {
                   ) : (
                     <>
                       <Check className="w-4 h-4" />
-                      Guardar Cambios
+                      Guardar cambios
                     </>
                   )}
                 </button>
@@ -937,20 +934,20 @@ export default function GroupAdminPage() {
 
         {/* Tags Tab */}
         {activeTab === 'tags' && canManageTags && (
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+          <div className="bg-card rounded-xl border border-border p-6">
             <div className="flex items-center gap-2 mb-6">
-              <Tag className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-                <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                  Tags del Canal
+              <Tag className="w-6 h-6 text-primary" />
+                <h2 className="text-xl font-semibold text-foreground">
+                  Tags del canal
                 </h2>
-              <span className="ml-auto text-sm text-gray-500 dark:text-gray-400">
+              <span className="ml-auto text-sm text-muted-foreground">
                 {tags.length}/10
               </span>
             </div>
 
             {/* Add Tag Form */}
-            <div className="mb-6 p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700">
-              <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+            <div className="mb-6 p-4 bg-muted rounded-lg border border-border">
+              <h3 className="text-sm font-medium text-foreground mb-3">
                 Crear nuevo tag
               </h3>
               <div className="flex gap-3">
@@ -961,7 +958,7 @@ export default function GroupAdminPage() {
                     onChange={(e) => setNewTagName(e.target.value)}
                     placeholder="Nombre del tag"
                     maxLength={50}
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="field"
                     onKeyPress={(e) => {
                       if (e.key === 'Enter' && !saving) {
                         handleAddTag()
@@ -974,7 +971,7 @@ export default function GroupAdminPage() {
                     type="color"
                     value={newTagColor}
                     onChange={(e) => setNewTagColor(e.target.value)}
-                    className="w-20 h-10 rounded-lg cursor-pointer border border-gray-300 dark:border-gray-600"
+                    className="w-20 h-10 rounded-lg cursor-pointer border border-input"
                     title="Color del tag"
                   />
                   <Palette className="w-4 h-4 absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none text-white" />
@@ -982,7 +979,7 @@ export default function GroupAdminPage() {
                 <button
                   onClick={handleAddTag}
                   disabled={saving || tags.length >= 10 || !newTagName.trim()}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-400 text-white rounded-lg font-medium transition-colors flex items-center gap-2"
+                  className="btn btn-primary"
                 >
                   <Plus className="w-4 h-4" />
                   Agregar
@@ -992,7 +989,7 @@ export default function GroupAdminPage() {
 
             {/* Tags List */}
             {tags.length === 0 ? (
-              <div className="text-center py-8 text-gray-500 dark:text-gray-400">
+              <div className="text-center py-8 text-muted-foreground">
                 <Tag className="w-12 h-12 mx-auto mb-3 opacity-50" />
                 <p>No hay tags creados todavía</p>
                 <p className="text-sm mt-1">Crea el primer tag para tu grupo</p>
@@ -1002,19 +999,19 @@ export default function GroupAdminPage() {
                 {tags.map((tag) => (
                   <div
                     key={tag.id}
-                    className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 transition-colors"
+                    className="flex items-center gap-3 p-3 bg-muted rounded-lg border border-border hover:border-input transition-colors"
                   >
                     <div
                       className="w-4 h-4 rounded"
                       style={{ backgroundColor: tag.color }}
                     />
-                    <span className="flex-1 text-gray-900 dark:text-white font-medium">
+                    <span className="flex-1 text-foreground font-medium">
                       {tag.name}
                     </span>
                     <button
                       onClick={() => handleDeleteTag(tag.id)}
                       disabled={deletingTag === tag.id}
-                      className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-50"
+                      className="p-2 text-destructive hover:bg-destructive/10 rounded-lg transition-colors disabled:opacity-50"
                       title="Eliminar tag"
                     >
                       {deletingTag === tag.id ? (
@@ -1029,8 +1026,8 @@ export default function GroupAdminPage() {
             )}
 
             {/* Info */}
-            <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
-              <p className="text-sm text-blue-800 dark:text-blue-200">
+            <div className="mt-6 p-4 bg-primary/10 border border-primary/30 rounded-lg">
+              <p className="text-sm text-primary">
                 <strong>Nota:</strong> Los tags que crees aquí estarán disponibles para que los miembros los usen al crear posts en este grupo. Puedes crear hasta 10 tags personalizados.
               </p>
             </div>
@@ -1039,19 +1036,19 @@ export default function GroupAdminPage() {
 
         {/* Members tab: roles are changed only by the creator */}
         {activeTab === 'moderators' && (isCreator || canAddMembers) && (
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+          <div className="bg-card rounded-xl border border-border p-6">
             <div className="flex items-center gap-2 mb-6">
-              <Shield className="w-6 h-6 text-purple-600 dark:text-purple-400" />
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
+              <Shield className="w-6 h-6 text-primary" />
+              <h2 className="text-xl font-semibold text-foreground">
                 Miembros y moderadores
               </h2>
             </div>
 
-            <div className="mb-4 p-4 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg">
-              <p className="text-sm text-purple-800 dark:text-purple-200">
+            <div className="mb-4 p-4 bg-primary/10 border border-primary/30 rounded-lg">
+              <p className="text-sm text-primary">
                 <strong>Roles:</strong>
               </p>
-              <ul className="text-sm text-purple-700 dark:text-purple-300 mt-2 space-y-1 ml-4">
+              <ul className="text-sm text-primary mt-2 space-y-1 ml-4">
                 <li><strong>Miembro:</strong> Puede ver y crear posts en el canal</li>
                 <li><strong>Moderador:</strong> Puede gestionar tags y contenido del canal</li>
                 <li><strong>Admin:</strong> Tiene todos los permisos excepto cambiar roles (solo el creador puede hacerlo)</li>
@@ -1061,7 +1058,7 @@ export default function GroupAdminPage() {
             {/* Search and Stats Bar */}
             <div className="mb-6 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
               <div className="relative flex-1 w-full sm:max-w-md">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-muted-foreground" />
                 <input
                   type="text"
                   placeholder="Buscar por nombre o usuario..."
@@ -1070,10 +1067,10 @@ export default function GroupAdminPage() {
                     setSearchQuery(e.target.value)
                     setCurrentPage(1) // Reset to first page on search
                   }}
-                  className="w-full pl-10 pr-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  className="field pl-10 pr-4"
                 />
               </div>
-              <div className="text-sm text-gray-600 dark:text-gray-400">
+              <div className="text-sm text-muted-foreground">
                 {members.length} {members.length === 1 ? 'miembro' : 'miembros'}
               </div>
             </div>
@@ -1086,12 +1083,12 @@ export default function GroupAdminPage() {
                   placeholder="Agregar por nombre de usuario"
                   value={newMemberUsername}
                   onChange={(e) => setNewMemberUsername(e.target.value)}
-                  className="flex-1 px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  className="field flex-1"
                 />
                 <button
                   type="submit"
                   disabled={saving || !newMemberUsername.trim()}
-                  className="px-4 py-2.5 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 disabled:opacity-50 transition-colors"
+                  className="btn btn-primary"
                 >
                   Agregar
                 </button>
@@ -1117,7 +1114,7 @@ export default function GroupAdminPage() {
 
                 if (filteredMembers.length === 0) {
                   return (
-                    <div className="text-center py-12 text-gray-500 dark:text-gray-400">
+                    <div className="text-center py-12 text-muted-foreground">
                       {searchQuery ? (
                         <>
                           <Search className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -1143,18 +1140,18 @@ export default function GroupAdminPage() {
                       const getRoleBadge = (role: string) => {
                         switch (role) {
                           case 'admin':
-                            return 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
+                            return 'bg-destructive/10 text-destructive'
                           case 'moderator':
-                            return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300'
+                            return 'bg-primary/10 text-primary'
                           default:
-                            return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
+                            return 'bg-muted text-foreground'
                         }
                       }
 
                       return (
                         <div
                           key={member.id}
-                          className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 transition-colors"
+                          className="flex items-center gap-3 p-3 bg-muted rounded-lg border border-border hover:border-input transition-colors"
                         >
                           {/* Avatar */}
                           <div className="flex-shrink-0">
@@ -1168,13 +1165,13 @@ export default function GroupAdminPage() {
                             <div className="flex items-center gap-2 flex-wrap">
                               <Link
                                 href={getPublicProfileHref(member.users.username, member.user_id)}
-                                className="text-sm font-medium text-gray-900 dark:text-white truncate flex items-center gap-2 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                                className="text-sm font-medium text-foreground truncate flex items-center gap-2 hover:text-primary transition-colors"
                               >
                                 <span>{member.users.name || getMemberLabel(member)}</span>
                                 {changingRole === member.id && <LoadingSpinner size="sm" />}
                               </Link>
                               {isGroupCreator && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300 flex-shrink-0">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-up/10 text-up flex-shrink-0">
                                   Creador
                                 </span>
                               )}
@@ -1186,7 +1183,7 @@ export default function GroupAdminPage() {
                             </div>
                             <Link
                               href={getPublicProfileHref(member.users.username, member.user_id)}
-                              className="text-xs text-gray-500 dark:text-gray-400 truncate hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                              className="text-xs text-muted-foreground truncate hover:text-primary transition-colors"
                             >
                               @{getMemberLabel(member)}
                             </Link>
@@ -1200,7 +1197,7 @@ export default function GroupAdminPage() {
                                   value={member.role}
                                   onChange={(e) => handleChangeRole(member.id, e.target.value as 'member' | 'moderator' | 'admin')}
                                   disabled={saving}
-                                  className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 disabled:opacity-50"
+                                  className="px-3 py-1.5 text-sm border border-input rounded-lg bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
                                 >
                                   <option value="member">Miembro</option>
                                   <option value="moderator">Moderador</option>
@@ -1211,7 +1208,7 @@ export default function GroupAdminPage() {
                               <button
                                 onClick={() => handleRemoveMember(member.id, member.user_id)}
                                 disabled={removingMember === member.id}
-                                className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-50"
+                                className="p-2 text-destructive hover:bg-destructive/10 rounded-lg transition-colors disabled:opacity-50"
                                 title="Remover del canal"
                               >
                                 {removingMember === member.id ? (
@@ -1228,25 +1225,25 @@ export default function GroupAdminPage() {
 
                     {/* Pagination */}
                     {totalPages > 1 && (
-                      <div className="flex items-center justify-between pt-4 border-t border-gray-200 dark:border-gray-700 mt-4">
-                        <div className="text-sm text-gray-600 dark:text-gray-400">
+                      <div className="flex items-center justify-between pt-4 border-t border-border mt-4">
+                        <div className="text-sm text-muted-foreground">
                           Mostrando {startIndex + 1}-{Math.min(endIndex, filteredMembers.length)} de {filteredMembers.length}
                         </div>
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
                             disabled={currentPage === 1}
-                            className="p-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                            className="p-2 border border-input rounded-lg bg-card text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
-                          <span className="text-sm text-gray-700 dark:text-gray-300 min-w-[80px] text-center">
+                          <span className="text-sm text-foreground min-w-[80px] text-center">
                             Página {currentPage} de {totalPages}
                           </span>
                           <button
                             onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
                             disabled={currentPage === totalPages}
-                            className="p-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                            className="p-2 border border-input rounded-lg bg-card text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>

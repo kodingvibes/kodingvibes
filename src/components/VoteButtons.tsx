@@ -3,7 +3,8 @@
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { useEffect, useState } from 'react'
-import { ArrowBigUp, ArrowBigDown } from 'lucide-react'
+import { requireAuth, toast } from '@/lib/feedback'
+import VoteControl from './VoteControl'
 
 interface VoteButtonsProps {
   postId: string
@@ -69,18 +70,31 @@ export default function VoteButtons({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [postId, isControlled])
 
-  const handleVote = async (value: number) => {
+  const handleVote = async (value: 1 | -1) => {
+    if (loading) return
     setLoading(true)
-    
+
+    // Se pinta antes de que responda el servidor y se deshace si falla.
+    const previous = { votes, userVote }
+    const nextVote = userVote === value ? null : value
+    setUserVote(nextVote)
+    setVotes(votes + (nextVote ?? 0) - (userVote ?? 0))
+
+    const undo = (message?: string) => {
+      setUserVote(previous.userVote)
+      setVotes(previous.votes)
+      toast.error(message)
+    }
+
     try {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) {
-        alert('Debes iniciar sesión para votar')
+        undo()
+        requireAuth()
         return
       }
 
-      const isRemoving = userVote === value
-      const { error } = isRemoving
+      const { error } = nextVote === null
         ? await supabase
             .from('votes')
             .delete()
@@ -91,63 +105,22 @@ export default function VoteButtons({
             .upsert({
               post_id: postId,
               user_id: session.user.id,
-              value: value,
+              value,
             }, {
               onConflict: 'user_id,post_id'
             })
 
       if (error) {
         console.error('Error voting:', error)
-        alert(getDbErrorMessage(error, 'No se pudo registrar tu voto'))
-        return
+        undo(getDbErrorMessage(error, 'No se pudo registrar tu voto'))
       }
-
-      const nextVote = isRemoving ? null : value
-      setUserVote(nextVote)
-      setVotes(votes + (nextVote ?? 0) - (userVote ?? 0))
     } catch (error) {
       console.error('Error voting:', error)
-      alert('No se pudo registrar tu voto')
+      undo('No se pudo registrar tu voto')
     } finally {
       setLoading(false)
     }
   }
 
-  return (
-    <div className="flex flex-col items-center gap-1">
-      <button
-        onClick={() => handleVote(1)}
-        disabled={loading || !canVote}
-        aria-label="Votar a favor"
-        aria-pressed={userVote === 1}
-        className={`p-1.5 rounded-lg transition-all ${
-          userVote === 1 
-            ? 'text-indigo-600 bg-indigo-100 dark:bg-indigo-900/30' 
-            : 'text-muted-foreground hover:bg-muted'
-        }`}
-      >
-        <ArrowBigUp className="h-6 w-6" />
-      </button>
-      
-      <span className={`text-sm font-bold min-w-[2rem] text-center ${
-        userVote === 1 ? 'text-indigo-600' : userVote === -1 ? 'text-rose-600' : ''
-      }`}>
-        {votes}
-      </span>
-      
-      <button
-        onClick={() => handleVote(-1)}
-        disabled={loading || !canVote}
-        aria-label="Votar en contra"
-        aria-pressed={userVote === -1}
-        className={`p-1.5 rounded-lg transition-all ${
-          userVote === -1 
-            ? 'text-rose-600 bg-rose-100 dark:bg-rose-900/30' 
-            : 'text-muted-foreground hover:bg-muted'
-        }`}
-      >
-        <ArrowBigDown className="h-6 w-6" />
-      </button>
-    </div>
-  )
+  return <VoteControl votes={votes} userVote={userVote} onVote={handleVote} disabled={!canVote} />
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { refreshPublicList } from '@/lib/revalidate'
 import { useParams } from 'next/navigation'
@@ -468,7 +469,7 @@ export default function EditPostPage() {
   if (loading) {
     return (
       <main className="min-h-screen bg-background">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-16">
           <div className="flex items-center justify-center h-64">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
           </div>
@@ -483,22 +484,22 @@ export default function EditPostPage() {
 
   return (
     <main className="min-h-screen bg-background">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-16">
         <div className="flex items-center justify-between mb-6">
           <Link href={`/post/${postId}`} className="flex items-center gap-2 hover:opacity-80 transition-opacity">
             <ArrowLeft className="h-6 w-6 text-primary" />
             <h1 className="text-2xl font-bold text-foreground">Editar post</h1>
           </Link>
           {isAdmin ? (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium bg-primary/10 text-primary">
               <Clock className="h-4 w-4" />
               <span>Sin límite de tiempo (Admin)</span>
             </div>
           ) : hasTimeLimit ? (
             <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium ${
               timeRemaining < 60 
-                ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' 
-                : 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
+                ? 'bg-destructive/10 text-destructive' 
+                : 'bg-up/10 text-up'
             }`}>
               <Clock className="h-4 w-4" />
               <span>{formatTimeRemaining(timeRemaining)} restantes</span>
@@ -507,16 +508,16 @@ export default function EditPostPage() {
         </div>
 
         {error && (
-          <div className="mb-6 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4 flex items-center gap-3">
-            <AlertCircle className="h-5 w-5 text-red-500 flex-shrink-0" />
-            <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          <div className="mb-6 bg-destructive/10 border border-destructive/30 rounded-xl p-4 flex items-center gap-3">
+            <AlertCircle className="h-5 w-5 text-destructive flex-shrink-0" />
+            <p className="text-sm text-destructive">{error}</p>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6 shadow-sm">
+        <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6">
           <div className="mb-5">
             <label htmlFor="title" className="block text-sm font-medium text-foreground mb-2">
-              Título <span className="text-red-500">*</span>
+              Título <span className="text-destructive">*</span>
             </label>
             <input
               type="text"
@@ -524,7 +525,7 @@ export default function EditPostPage() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="¿De qué quieres hablar?"
-              className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+              className="field"
               maxLength={300}
               required
               disabled={saving}
@@ -562,18 +563,18 @@ export default function EditPostPage() {
                   onClick={removeImage}
                   aria-label="Quitar imagen"
                   disabled={saving}
-                  className="absolute top-2 right-2 z-10 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors shadow-lg disabled:opacity-50"
+                  className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors shadow-lg disabled:opacity-50"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
-                <div className="flex flex-col items-center">
+                <div className="flex flex-col items-center px-4 text-center">
                   <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
                     <ImageIcon className="h-6 w-6 text-muted-foreground" />
                   </div>
-                  <span className="text-sm text-muted-foreground">Haz click para subir una imagen</span>
+                  <span className="text-sm text-muted-foreground">Elige una imagen</span>
                   <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
                 </div>
                 <input
@@ -603,7 +604,7 @@ export default function EditPostPage() {
                   value={youtubeUrl}
                   onChange={handleYoutubeUrlChange}
                   placeholder="https://youtube.com/watch?v=..."
-                  className="w-full pl-10 p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+                  className="field pl-10"
                   disabled={saving}
                 />
               </div>
@@ -611,7 +612,7 @@ export default function EditPostPage() {
                 <button
                   type="button"
                   onClick={useYoutubeThumbnail}
-                  className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity text-sm"
+                  className="btn btn-primary"
                   disabled={saving}
                 >
                   Usar thumbnail
@@ -622,7 +623,7 @@ export default function EditPostPage() {
                   type="button"
                   onClick={removeYoutube}
                   aria-label="Quitar video"
-                  className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors text-sm"
+                  className="btn btn-outline"
                   disabled={saving}
                 >
                   <X className="h-4 w-4" />
@@ -644,15 +645,11 @@ export default function EditPostPage() {
           </div>
 
           <div className="mb-6">
-            <div className="flex items-center justify-between mb-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="content" className="block text-sm font-medium text-foreground">
                 Contenido
               </label>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Code className="h-3 w-3" />
-                  Markdown
-                </span>
                 <button
                   type="button"
                   onClick={() => setShowMarkdownHelp(!showMarkdownHelp)}
@@ -660,7 +657,7 @@ export default function EditPostPage() {
                   disabled={saving}
                 >
                   <HelpCircle className="h-3 w-3" />
-                  {showMarkdownHelp ? 'Ocultar' : 'Sintaxis'}
+                  {showMarkdownHelp ? 'Ocultar ayuda' : 'Usar Markdown'}
                 </button>
                 <div className="flex items-center gap-1 border border-input rounded-lg overflow-hidden">
                   <button
@@ -669,7 +666,7 @@ export default function EditPostPage() {
                       setEditMode(true)
                       setShowPreview(false)
                     }}
-                    className={`px-3 py-1 text-xs flex items-center gap-1 transition-colors ${
+                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
                       editMode && !showPreview
                         ? 'bg-primary text-primary-foreground'
                         : 'hover:bg-muted'
@@ -685,7 +682,7 @@ export default function EditPostPage() {
                       setEditMode(false)
                       setShowPreview(true)
                     }}
-                    className={`px-3 py-1 text-xs flex items-center gap-1 transition-colors ${
+                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
                       showPreview && !editMode
                         ? 'bg-primary text-primary-foreground'
                         : 'hover:bg-muted'
@@ -693,7 +690,7 @@ export default function EditPostPage() {
                     disabled={saving}
                   >
                     <Eye className="h-3 w-3" />
-                    Preview
+                    Vista previa
                   </button>
                 </div>
               </div>
@@ -703,14 +700,14 @@ export default function EditPostPage() {
               <div className="mb-3 bg-muted/50 rounded-lg p-3 text-xs">
                 <p className="font-medium text-foreground mb-2">Sintaxis Markdown:</p>
                 <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                  <div><code className="bg-background px-1 rounded">**texto**</code> → negrita</div>
-                  <div><code className="bg-background px-1 rounded">*texto*</code> → cursiva</div>
-                  <div><code className="bg-background px-1 rounded">`código`</code> → código inline</div>
-                  <div><code className="bg-background px-1 rounded">```código```</code> → bloque</div>
-                  <div><code className="bg-background px-1 rounded">[texto](url)</code> → enlace</div>
-                  <div><code className="bg-background px-1 rounded">- item</code> → lista</div>
-                  <div><code className="bg-background px-1 rounded"># título</code> → título</div>
-                  <div><code className="bg-background px-1 rounded">&gt; quote</code> → cita</div>
+                  <div><code className="bg-background px-1 rounded">**texto**</code> negrita</div>
+                  <div><code className="bg-background px-1 rounded">*texto*</code> cursiva</div>
+                  <div><code className="bg-background px-1 rounded">`código`</code> código inline</div>
+                  <div><code className="bg-background px-1 rounded">```código```</code> bloque</div>
+                  <div><code className="bg-background px-1 rounded">[texto](url)</code> enlace</div>
+                  <div><code className="bg-background px-1 rounded">- item</code> lista</div>
+                  <div><code className="bg-background px-1 rounded"># título</code> título</div>
+                  <div><code className="bg-background px-1 rounded">&gt; quote</code> cita</div>
                 </div>
               </div>
             )}
@@ -735,19 +732,19 @@ Puedes usar Markdown:
 - *cursiva*
 - \`código\`
 - [links](https://ejemplo.com)`}
-                className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all resize-none font-mono text-sm"
+                className="field resize-none font-mono text-sm"
                 rows={8}
                 disabled={saving}
               />
             )}
           </div>
 
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => setShowDeleteConfirm(true)}
               disabled={saving || deleting}
-              className="px-6 py-2.5 border border-red-500 text-red-500 rounded-full font-medium hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 transition-colors flex items-center gap-2"
+              className="btn btn-outline"
             >
               <Trash2 className="h-4 w-4" />
               Eliminar post
@@ -755,14 +752,14 @@ Puedes usar Markdown:
             <div className="flex gap-3 ml-auto">
               <Link
                 href={`/post/${postId}`}
-                className="px-6 py-2.5 border border-border rounded-full text-foreground hover:bg-muted font-medium transition-colors"
+                className="btn btn-outline"
               >
                 Cancelar
               </Link>
               <button
                 type="submit"
                 disabled={saving || !title.trim() || (hasTimeLimit && timeRemaining <= 0) || !hasChanges()}
-                className="px-6 py-2.5 bg-primary text-primary-foreground rounded-full font-medium hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center gap-2"
+                className="btn btn-primary"
               >
                 <Save className="h-4 w-4" />
                 {saving ? 'Guardando...' : 'Guardar cambios'}
@@ -774,52 +771,47 @@ Puedes usar Markdown:
         <div className="mt-6 bg-muted/50 rounded-xl p-4 text-sm">
           <p className="font-medium text-foreground mb-2">Información de edición:</p>
           <ul className="text-xs text-muted-foreground space-y-1">
-            <li>• Solo puedes editar posts publicados dentro de los primeros {EDIT_WINDOW_MINUTES} minutos después de publicarlos</li>
-            <li>• Los posts editados mostrarán la fecha de última edición</li>
-            <li>• El título es obligatorio, el contenido es opcional</li>
+            <li>Solo puedes editar posts publicados dentro de los primeros {EDIT_WINDOW_MINUTES} minutos después de publicarlos</li>
+            <li>Los posts editados mostrarán la fecha de última edición</li>
+            <li>El título es obligatorio, el contenido es opcional</li>
           </ul>
         </div>
 
         <div className="mt-6 bg-muted/50 rounded-xl p-4 text-sm">
           <p className="font-medium text-foreground mb-2">Formato Markdown soportado:</p>
           <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-            <div><code className="bg-muted px-1 rounded">**texto**</code> → negrita</div>
-            <div><code className="bg-muted px-1 rounded">*texto*</code> → cursiva</div>
-            <div><code className="bg-muted px-1 rounded">`código`</code> → código inline</div>
-            <div><code className="bg-muted px-1 rounded">```código```</code> → bloque de código</div>
-            <div><code className="bg-muted px-1 rounded">[texto](url)</code> → enlace</div>
-            <div><code className="bg-muted px-1 rounded">- item</code> → lista</div>
+            <div><code className="bg-muted px-1 rounded">**texto**</code> negrita</div>
+            <div><code className="bg-muted px-1 rounded">*texto*</code> cursiva</div>
+            <div><code className="bg-muted px-1 rounded">`código`</code> código inline</div>
+            <div><code className="bg-muted px-1 rounded">```código```</code> bloque de código</div>
+            <div><code className="bg-muted px-1 rounded">[texto](url)</code> enlace</div>
+            <div><code className="bg-muted px-1 rounded">- item</code> lista</div>
           </div>
         </div>
       </div>
 
       {/* Diálogo de confirmación de eliminación */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-card border border-border rounded-xl p-6 max-w-md w-full shadow-xl">
-            <h3 className="text-xl font-bold text-foreground mb-3">¿Eliminar post?</h3>
-            <p className="text-muted-foreground mb-6">
-              Esta acción no se puede deshacer. El post será marcado como eliminado permanentemente.
-            </p>
-            <div className="flex justify-end gap-3">
+        <Dialog title="¿Eliminar este post?" onClose={() => !deleting && setShowDeleteConfirm(false)}>
+          <p className="mt-2 text-muted-foreground">Dejará de verse para todos.</p>
+            <div className="mt-6 flex justify-end gap-2">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
                 disabled={deleting}
-                className="px-6 py-2.5 border border-border rounded-full text-foreground hover:bg-muted font-medium transition-colors"
+                className="btn btn-outline"
               >
                 Cancelar
               </button>
               <button
                 onClick={handleDelete}
                 disabled={deleting}
-                className="px-6 py-2.5 bg-red-500 text-white rounded-full font-medium hover:bg-red-600 disabled:opacity-50 transition-colors flex items-center gap-2"
+                className="btn btn-danger"
               >
                 <Trash2 className="h-4 w-4" />
                 {deleting ? 'Eliminando...' : 'Eliminar'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </main>
   )

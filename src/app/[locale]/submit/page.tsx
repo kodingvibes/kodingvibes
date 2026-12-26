@@ -2,10 +2,11 @@
 
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { toast } from '@/lib/feedback'
 import { refreshPublicList } from '@/lib/revalidate'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useState, useEffect, useCallback } from 'react'
-import { ImageIcon, X, Sparkles, Eye, Code, Youtube, Link as LinkIcon, HelpCircle } from 'lucide-react'
+import { ImageIcon, X, Eye, Code, Youtube, Link as LinkIcon, HelpCircle } from 'lucide-react'
 import Image from 'next/image'
 import MarkdownContent from '@/components/MarkdownContent'
 import { validateString, validateFile, checkUserRateLimit } from '@/lib/security/validation'
@@ -218,7 +219,7 @@ export default function SubmitPage() {
           })
 
           if (!validation.valid) {
-            alert(validation.error)
+            toast.error(validation.error)
             return
           }
 
@@ -251,7 +252,7 @@ export default function SubmitPage() {
       })
 
       if (!validation.valid) {
-        alert(validation.error)
+        toast.error(validation.error)
         return
       }
 
@@ -304,7 +305,7 @@ export default function SubmitPage() {
     })
 
     if (!validation.valid) {
-      alert(validation.error)
+      toast.error(validation.error)
       return null
     }
 
@@ -318,7 +319,7 @@ export default function SubmitPage() {
 
     if (uploadError) {
       console.error('Error uploading image:', uploadError)
-      alert(`No se pudo subir la imagen: ${uploadError.message}`)
+      toast.error(`No se pudo subir la imagen: ${uploadError.message}`)
       return null
     }
 
@@ -333,7 +334,7 @@ export default function SubmitPage() {
     e.preventDefault()
 
     if (!selectedGroupId) {
-      alert('Debes seleccionar un canal para publicar')
+      toast.error('Debes seleccionar un canal para publicar')
       return
     }
 
@@ -343,7 +344,7 @@ export default function SubmitPage() {
     })
 
     if (!titleValidation.valid) {
-      alert(`Error en título: ${titleValidation.error}`)
+      toast.error(`Error en título: ${titleValidation.error}`)
       return
     }
 
@@ -355,7 +356,7 @@ export default function SubmitPage() {
       })
 
       if (!contentValidation.valid) {
-        alert(`Error en contenido: ${contentValidation.error}`)
+        toast.error(`Error en contenido: ${contentValidation.error}`)
         return
       }
 
@@ -368,12 +369,12 @@ export default function SubmitPage() {
       const { data: { user } } = await supabase.auth.getUser()
 
       if (!user) {
-        alert('Debes iniciar sesión para publicar')
+        toast.error('Debes iniciar sesión para publicar')
         return
       }
 
       if (postStatus === 'published' && !checkUserRateLimit(user.id, 'post', 3, 3600000)) {
-        alert('Has alcanzado el límite de posts. Por favor espera antes de publicar nuevamente.')
+        toast.error('Has alcanzado el límite de posts. Por favor espera antes de publicar nuevamente.')
         return
       }
 
@@ -438,7 +439,7 @@ export default function SubmitPage() {
       }
     } catch (error) {
       console.error('Error creating post:', error)
-      alert(getDbErrorMessage(error, 'Error al crear el post'))
+      toast.error(getDbErrorMessage(error, 'Error al crear el post'))
     } finally {
       setLoading(false)
     }
@@ -446,13 +447,10 @@ export default function SubmitPage() {
 
   return (
     <main className="min-h-screen bg-background">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="flex items-center gap-2 mb-6">
-          <Sparkles className="h-6 w-6 text-primary" />
-          <h1 className="text-2xl font-bold text-foreground">Crear un post</h1>
-        </div>
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-16">
+        <h1 className="font-display mb-6 text-2xl font-semibold">Escribir un post</h1>
 
-        <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6 shadow-sm">
+        <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6">
           {loadingGroups ? (
             <div className="space-y-2">
               <div className="h-4 bg-muted rounded animate-pulse w-24"></div>
@@ -473,7 +471,7 @@ export default function SubmitPage() {
 
           <div className="mb-5">
             <label htmlFor="title" className="block text-sm font-medium text-foreground mb-2">
-              Título <span className="text-red-500">*</span>
+              Título <span className="text-destructive">*</span>
             </label>
             <input
               type="text"
@@ -481,29 +479,25 @@ export default function SubmitPage() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="¿De qué quieres hablar?"
-              className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+              className="field"
               maxLength={300}
               required
             />
           </div>
 
           <div className="mb-5">
-            <div className="flex items-center justify-between mb-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="content" className="block text-sm font-medium text-foreground">
                 Contenido
               </label>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Code className="h-3 w-3" />
-                  Markdown
-                </span>
                 <button
                   type="button"
                   onClick={() => setShowMarkdownHelp(!showMarkdownHelp)}
                   className="text-xs text-primary hover:underline flex items-center gap-1"
                 >
                   <HelpCircle className="h-3 w-3" />
-                  {showMarkdownHelp ? 'Ocultar' : 'Sintaxis'}
+                  {showMarkdownHelp ? 'Ocultar ayuda' : 'Usar Markdown'}
                 </button>
                 <div className="flex items-center gap-1 border border-input rounded-lg overflow-hidden">
                   <button
@@ -512,7 +506,7 @@ export default function SubmitPage() {
                       setEditMode(true)
                       setShowPreview(false)
                     }}
-                    className={`px-3 py-1 text-xs flex items-center gap-1 transition-colors ${
+                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
                       editMode && !showPreview
                         ? 'bg-primary text-primary-foreground'
                         : 'hover:bg-muted'
@@ -527,14 +521,14 @@ export default function SubmitPage() {
                       setEditMode(false)
                       setShowPreview(true)
                     }}
-                    className={`px-3 py-1 text-xs flex items-center gap-1 transition-colors ${
+                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
                       showPreview && !editMode
                         ? 'bg-primary text-primary-foreground'
                         : 'hover:bg-muted'
                     }`}
                   >
                     <Eye className="h-3 w-3" />
-                    Preview
+                    Vista previa
                   </button>
                 </div>
               </div>
@@ -544,14 +538,14 @@ export default function SubmitPage() {
               <div className="mb-3 bg-muted/50 rounded-lg p-3 text-xs">
                 <p className="font-medium text-foreground mb-2">Sintaxis Markdown:</p>
                 <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                  <div><code className="bg-background px-1 rounded">**texto**</code> → negrita</div>
-                  <div><code className="bg-background px-1 rounded">*texto*</code> → cursiva</div>
-                  <div><code className="bg-background px-1 rounded">`código`</code> → código inline</div>
-                  <div><code className="bg-background px-1 rounded">```código```</code> → bloque</div>
-                  <div><code className="bg-background px-1 rounded">[texto](url)</code> → enlace</div>
-                  <div><code className="bg-background px-1 rounded">- item</code> → lista</div>
-                  <div><code className="bg-background px-1 rounded"># título</code> → título</div>
-                  <div><code className="bg-background px-1 rounded">&gt; quote</code> → cita</div>
+                  <div><code className="bg-background px-1 rounded">**texto**</code> negrita</div>
+                  <div><code className="bg-background px-1 rounded">*texto*</code> cursiva</div>
+                  <div><code className="bg-background px-1 rounded">`código`</code> código inline</div>
+                  <div><code className="bg-background px-1 rounded">```código```</code> bloque</div>
+                  <div><code className="bg-background px-1 rounded">[texto](url)</code> enlace</div>
+                  <div><code className="bg-background px-1 rounded">- item</code> lista</div>
+                  <div><code className="bg-background px-1 rounded"># título</code> título</div>
+                  <div><code className="bg-background px-1 rounded">&gt; quote</code> cita</div>
                 </div>
               </div>
             )}
@@ -576,7 +570,7 @@ Puedes usar Markdown:
 - *cursiva*
 - \`código\`
 - [links](https://ejemplo.com)`}
-                className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all resize-none font-mono text-sm"
+                className="field resize-none font-mono text-sm"
                 rows={8}
               />
             )}
@@ -607,18 +601,18 @@ Puedes usar Markdown:
                     }
                   }}
                   aria-label="Quitar imagen"
-                  className="absolute top-2 right-2 z-10 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors shadow-lg"
+                  className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors shadow-lg"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
-                <div className="flex flex-col items-center">
+                <div className="flex flex-col items-center px-4 text-center">
                   <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
                     <ImageIcon className="h-6 w-6 text-muted-foreground" />
                   </div>
-                <span className="text-sm text-muted-foreground">Haz click para subir una imagen</span>
+                <span className="text-sm text-muted-foreground">Elige una imagen</span>
                 <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
                 </div>
                 <input
@@ -646,14 +640,14 @@ Puedes usar Markdown:
                   value={youtubeUrl}
                   onChange={handleYoutubeUrlChange}
                   placeholder="https://youtube.com/watch?v=..."
-                  className="w-full pl-10 p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+                  className="field pl-10"
                 />
               </div>
               {youtubeThumbnail && (
                 <button
                   type="button"
                   onClick={useYoutubeThumbnail}
-                  className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity text-sm"
+                  className="btn btn-primary"
                 >
                   Usar thumbnail
                 </button>
@@ -663,7 +657,7 @@ Puedes usar Markdown:
                   type="button"
                   onClick={removeYoutube}
                   aria-label="Quitar video"
-                  className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors text-sm"
+                  className="btn btn-outline"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -695,10 +689,10 @@ Puedes usar Markdown:
             />
           </div>
 
-          <div className="flex justify-end gap-3">
+          <div className="flex flex-wrap justify-end gap-2">
             <Link
               href="/"
-              className="px-6 py-2.5 border border-border rounded-full text-foreground hover:bg-muted font-medium transition-colors"
+              className="btn btn-outline"
             >
               Cancelar
             </Link>
@@ -706,7 +700,7 @@ Puedes usar Markdown:
               type="button"
               onClick={(e) => handleSubmit(e, 'draft')}
               disabled={loading || !title.trim() || !selectedGroupId || groups.length === 0 || !canPost}
-              className="px-6 py-2.5 border border-border rounded-full text-foreground hover:bg-muted font-medium transition-colors disabled:opacity-50"
+              className="btn btn-outline"
             >
               {loading ? 'Guardando...' : 'Guardar borrador'}
             </button>
@@ -714,7 +708,7 @@ Puedes usar Markdown:
               type="button"
               onClick={(e) => handleSubmit(e, 'published')}
               disabled={loading || !title.trim() || !selectedGroupId || groups.length === 0 || !canPost}
-              className="px-6 py-2.5 bg-primary text-primary-foreground rounded-full font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+              className="btn btn-primary"
             >
               {loading ? 'Publicando...' : 'Publicar'}
             </button>

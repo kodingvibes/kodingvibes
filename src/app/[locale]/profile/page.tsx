@@ -1,6 +1,9 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { Dialog } from '@/components/ui/Dialog'
+import { ChannelIcon } from '@/components/ui/Avatar'
+import { plural } from '@/lib/format'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState, useCallback } from 'react'
@@ -984,7 +987,7 @@ export default function ProfilePage() {
         </Link>
 
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-12 h-12 rounded-full overflow-hidden bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full overflow-hidden bg-primary flex items-center justify-center">
             {avatarPreview ? (
               <Image
                 src={avatarPreview}
@@ -998,23 +1001,23 @@ export default function ProfilePage() {
             )}
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Tu Perfil</h1>
+            <h1 className="text-2xl font-bold text-foreground">Tu perfil</h1>
             <p className="text-sm text-muted-foreground">{userEmail}</p>
             <Link href={publicProfileHref} className="text-xs text-primary hover:underline">
-              Ver perfil publico
+              Ver perfil público
             </Link>
           </div>
         </div>
 
         {error && (
-          <div className="mb-6 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg flex items-center gap-2">
+          <div className="mb-6 bg-destructive/10 border border-destructive/30 text-destructive px-4 py-3 rounded-lg flex items-center gap-2">
             <AlertCircle className="h-5 w-5 flex-shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {success && (
-          <div className="mb-6 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-300 px-4 py-3 rounded-lg">
+          <div className="mb-6 bg-success/10 border border-success/30 text-success px-4 py-3 rounded-lg">
             Perfil actualizado correctamente
           </div>
         )}
@@ -1068,7 +1071,7 @@ export default function ProfilePage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="relative inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-ring">
+                    <label className="btn btn-outline">
                       <Upload className="h-4 w-4" />
                       Subir imagen
                       <input
@@ -1083,7 +1086,7 @@ export default function ProfilePage() {
                       <button
                         type="button"
                         onClick={handleRemoveAvatar}
-                        className="inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors"
+                        className="btn btn-outline"
                       >
                         <X className="h-4 w-4" />
                         Quitar
@@ -1108,12 +1111,12 @@ export default function ProfilePage() {
                         className="object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full bg-gradient-to-r from-slate-700 via-slate-600 to-slate-500" />
+                      <div className="h-full w-full bg-primary/20" />
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="relative inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-ring">
+                    <label className="btn btn-outline">
                       <Upload className="h-4 w-4" />
                       {bannerPreview || bannerUrl ? 'Cambiar banner' : 'Subir banner'}
                       <input
@@ -1128,7 +1131,7 @@ export default function ProfilePage() {
                       <button
                         type="button"
                         onClick={handleRemoveBanner}
-                        className="inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors"
+                        className="btn btn-outline"
                       >
                         <X className="h-4 w-4" />
                         Quitar
@@ -1154,7 +1157,7 @@ export default function ProfilePage() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value.toLowerCase())}
                   placeholder="tu_username"
-                  className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+                  className="field"
                 />
                 <p className="text-xs text-muted-foreground mt-1">
                   Entre 3 y 20 caracteres. Solo letras, números y guiones bajos.
@@ -1171,7 +1174,7 @@ export default function ProfilePage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Tu nombre"
-                  className="w-full p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+                  className="field"
                 />
               </div>
 
@@ -1189,7 +1192,7 @@ export default function ProfilePage() {
                       Notificaciones por email
                     </label>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Recibí un email cuando alguien responda a tu post o comentario. Está activado por defecto.
+                      Recibe un email cuando alguien responda a tu post o comentario. Está activado por defecto.
                     </p>
                   </div>
                   <button
@@ -1199,8 +1202,8 @@ export default function ProfilePage() {
                     aria-checked={emailNotifications}
                     onClick={() => handleToggleEmailPref(!emailNotifications)}
                     disabled={savingEmailPref || !userId}
-                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
-                      emailNotifications ? 'bg-primary' : 'bg-muted'
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
+                      emailNotifications ? 'bg-primary' : 'bg-input'
                     }`}
                   >
                     <span
@@ -1216,14 +1219,14 @@ export default function ProfilePage() {
               <div className="flex justify-end gap-3 pt-4 border-t border-border">
                 <Link
                   href="/"
-                  className="px-6 py-2.5 border border-border rounded-full text-foreground hover:bg-muted font-medium transition-colors"
+                  className="btn btn-outline"
                 >
                   Cancelar
                 </Link>
                 <button
                   type="submit"
                   disabled={saving || !userId}
-                  className="px-6 py-2.5 bg-primary text-primary-foreground rounded-full font-medium hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center gap-2"
+                  className="btn btn-primary"
                 >
                   {saving ? (
                     <>
@@ -1252,21 +1255,16 @@ export default function ProfilePage() {
               <div className="mt-8">
                 <div className="flex items-center gap-2 mb-4">
                   <Users className="h-5 w-5 text-foreground" />
-                  <h2 className="text-xl font-bold text-foreground">Mis Canales</h2>
+                  <h2 className="text-xl font-bold text-foreground">Tus canales</h2>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {myGroups.map((group) => (
                     <div
                       key={group.id}
                       className="bg-card border border-border rounded-xl p-4 hover:border-primary/50 transition-all"
                     >
                       <div className="flex items-start gap-3">
-                        <div
-                          className="w-12 h-12 rounded-lg flex items-center justify-center text-white text-lg font-bold flex-shrink-0"
-                          style={{ backgroundColor: group.color || '#6366f1' }}
-                        >
-                          {group.name[0].toUpperCase()}
-                        </div>
+                        <ChannelIcon channel={group} size={48} />
                         <div className="flex-1 min-w-0">
                           <h3 className="font-semibold text-foreground truncate">
                             {group.name}
@@ -1275,21 +1273,21 @@ export default function ProfilePage() {
                             {group.description || 'Sin descripción'}
                           </p>
                           <div className="flex items-center gap-4 text-xs text-muted-foreground mt-2">
-                            <span>{group.member_count} miembros</span>
-                            <span>{group.post_count} posts</span>
+                            <span>{plural(group.member_count, 'miembro')}</span>
+                            <span>{plural(group.post_count, 'post')}</span>
                           </div>
                         </div>
                       </div>
-                      <div className="flex gap-2 mt-4 pt-4 border-t border-border">
+                      <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-border">
                         <Link
                           href={`/channel/${group.slug}`}
-                          className="flex-1 px-3 py-2 text-center text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                          className="btn btn-outline flex-1"
                         >
                           Ver canal
                         </Link>
                         <Link
                           href={`/channel/${group.slug}/admin`}
-                          className="flex-1 px-3 py-2 text-center text-sm bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity flex items-center justify-center gap-1"
+                          className="btn btn-primary flex-1"
                         >
                           <Settings className="h-3 w-3" />
                           Administrar
@@ -1307,7 +1305,7 @@ export default function ProfilePage() {
           <div className="mt-2">
             <div className="flex items-center gap-2 mb-4">
               <KeyRound className="h-5 w-5 text-foreground" />
-              <h2 className="text-xl font-bold text-foreground">API Keys para Bots</h2>
+              <h2 className="text-xl font-bold text-foreground">API keys para bots</h2>
             </div>
 
             <div className="bg-card border border-border rounded-xl p-5">
@@ -1316,20 +1314,20 @@ export default function ProfilePage() {
             </p>
 
             {apiKeysError && (
-              <div className="mb-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 px-4 py-3 rounded-lg text-sm">
+              <div className="mb-4 bg-destructive/10 border border-destructive/30 text-destructive px-4 py-3 rounded-lg text-sm">
                 {apiKeysError}
               </div>
             )}
 
             {newApiKeyPlain && (
-              <div className="mb-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 px-4 py-3 rounded-lg">
+              <div className="mb-4 bg-success/10 border border-success/30 text-success px-4 py-3 rounded-lg">
                 <p className="text-sm font-medium mb-2">Guarda esta key ahora: solo se muestra una vez.</p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <code className="flex-1 text-xs bg-background border border-border rounded px-3 py-2 break-all">{newApiKeyPlain}</code>
                   <button
                     type="button"
                     onClick={copyApiKey}
-                    className="px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors inline-flex items-center justify-center gap-2"
+                    className="btn btn-outline"
                   >
                     <Copy className="h-4 w-4" />
                     Copiar
@@ -1345,13 +1343,13 @@ export default function ProfilePage() {
                   value={botName}
                   onChange={(e) => setBotName(e.target.value)}
                   placeholder="Nombre del bot (ej: Bot Discord)"
-                  className="flex-1 p-3 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent transition-all"
+                  className="field flex-1"
                   maxLength={80}
                 />
                 <button
                   type="submit"
                   disabled={creatingApiKey}
-                  className="px-4 py-3 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+                  className="btn btn-primary"
                 >
                   {creatingApiKey ? 'Creando...' : 'Generar key'}
                 </button>
@@ -1360,7 +1358,7 @@ export default function ProfilePage() {
 
             {apiKeys.length > 0 && (
               <p className="text-xs text-muted-foreground mb-4">
-                Ya tienes una API key creada. Solo se permite una por usuario. Si esta revocada, puedes eliminarla y luego crear otra.
+                Ya tienes una API key creada. Solo se permite una por usuario. Si está revocada, puedes eliminarla y luego crear otra.
               </p>
             )}
 
@@ -1387,7 +1385,7 @@ export default function ProfilePage() {
                       <span
                         className={`text-xs px-2 py-1 rounded-full ${
                           key.is_active
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            ? 'bg-success/10 text-success'
                             : 'bg-muted text-muted-foreground'
                         }`}
                       >
@@ -1398,7 +1396,7 @@ export default function ProfilePage() {
                         type="button"
                         onClick={() => handleToggleApiKey(key.id, !key.is_active)}
                         disabled={updatingApiKeyId === key.id}
-                        className="px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors disabled:opacity-50 inline-flex items-center gap-2"
+                        className="btn btn-outline"
                       >
                         {key.is_active ? <Power className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
                         {key.is_active ? 'Revocar' : 'Reactivar'}
@@ -1409,7 +1407,7 @@ export default function ProfilePage() {
                           type="button"
                           onClick={() => handleRequestDeleteApiKey(key)}
                           disabled={updatingApiKeyId === key.id}
-                          className="px-3 py-2 border border-red-300 text-red-700 dark:text-red-300 rounded-lg text-sm hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-50 inline-flex items-center gap-2"
+                          className="btn btn-outline"
                         >
                           <Trash2 className="h-4 w-4" />
                           Eliminar
@@ -1427,11 +1425,11 @@ export default function ProfilePage() {
 
             <div className="mt-4 border border-border rounded-lg p-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-1">
-                <h3 className="text-sm font-semibold text-foreground">Documentacion API Bot</h3>
+                <h3 className="text-sm font-semibold text-foreground">Documentación de la API Bot</h3>
                 <button
                   type="button"
                   onClick={copyBotApiDocs}
-                  className="px-3 py-1.5 border border-border rounded-lg text-xs hover:bg-muted transition-colors inline-flex items-center justify-center gap-2"
+                  className="btn btn-outline"
                 >
                   {docsCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   {docsCopied ? 'Copiado' : 'Copiar todo'}
@@ -1440,8 +1438,8 @@ export default function ProfilePage() {
               <p className="text-xs text-muted-foreground mb-4">
                 Estilo referencia: endpoint, ejemplo de request y ejemplo de respuesta.
               </p>
-              <div className="mb-4 rounded-lg border border-amber-300/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-                Autenticacion obligatoria en headers: <code className="mx-1">x-api-key: kvb_xxxxx</code>
+              <div className="mb-4 rounded-lg border border-up/30 bg-up/10 px-3 py-2 text-xs text-up">
+                Autenticación obligatoria en headers: <code className="mx-1">x-api-key: kvb_xxxxx</code>
                 o <code className="mx-1">Authorization: Bearer kvb_xxxxx</code>. No enviar <code className="mx-1">apiKey</code> en el body.
               </div>
 
@@ -1452,12 +1450,12 @@ export default function ProfilePage() {
                       <span
                         className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
                           endpoint.method === 'GET'
-                            ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                            ? 'bg-primary/10 text-primary'
                             : endpoint.method === 'POST'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            ? 'bg-success/10 text-success'
                             : endpoint.method === 'PATCH'
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                            ? 'bg-up/10 text-up'
+                            : 'bg-destructive/10 text-destructive'
                         }`}
                       >
                         {endpoint.method}
@@ -1526,17 +1524,13 @@ export default function ProfilePage() {
             )}
 
             {apiKeyPendingDelete && (
-              <div
-                className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-                onClick={(event) => {
-                  if (event.target !== event.currentTarget) return
-                  if (updatingApiKeyId === apiKeyPendingDelete.id) return
-                  setApiKeyPendingDelete(null)
+              <Dialog
+                title="¿Eliminar API key?"
+                onClose={() => {
+                  if (updatingApiKeyId !== apiKeyPendingDelete.id) setApiKeyPendingDelete(null)
                 }}
               >
-                <div className="bg-card border border-border rounded-xl p-6 max-w-md w-full shadow-xl">
-                  <h3 className="text-lg font-semibold text-foreground mb-2">Eliminar API key</h3>
-                  <p className="text-sm text-muted-foreground mb-5">
+                  <p className="text-sm text-muted-foreground mb-5 mt-2">
                     Esta acción elimina de forma permanente la API key revocada{' '}
                     <span className="font-medium text-foreground">{apiKeyPendingDelete.name}</span>. Luego podrás crear una nueva.
                   </p>
@@ -1545,7 +1539,7 @@ export default function ProfilePage() {
                       type="button"
                       onClick={() => setApiKeyPendingDelete(null)}
                       disabled={updatingApiKeyId === apiKeyPendingDelete.id}
-                      className="px-4 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors disabled:opacity-50"
+                      className="btn btn-outline"
                     >
                       Cancelar
                     </button>
@@ -1553,14 +1547,13 @@ export default function ProfilePage() {
                       type="button"
                       onClick={() => handleDeleteApiKey(apiKeyPendingDelete.id)}
                       disabled={updatingApiKeyId === apiKeyPendingDelete.id}
-                      className="px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700 transition-colors disabled:opacity-50 inline-flex items-center gap-2"
+                      className="btn btn-danger"
                     >
                       <Trash2 className="h-4 w-4" />
                       {updatingApiKeyId === apiKeyPendingDelete.id ? 'Eliminando...' : 'Eliminar'}
                     </button>
                   </div>
-                </div>
-              </div>
+              </Dialog>
             )}
             </div>
           </div>

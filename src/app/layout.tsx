@@ -2,13 +2,21 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ClientLayout } from "@/components/ClientLayout";
 import Script from "next/script";
-import { HomepagePrompt } from "@/components/HomepagePrompt";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import { Feedback } from "@/components/Feedback";
+import { Onest, Unbounded } from "next/font/google";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const onest = Onest({
   subsets: ["latin"],
   display: "swap",
-  variable: "--font-plus-jakarta",
+  variable: "--font-body",
+});
+
+// Solo para la marca y los nombres de canales y secciones.
+const unbounded = Unbounded({
+  subsets: ["latin"],
+  weight: ["500", "600"],
+  display: "swap",
+  variable: "--font-display",
 });
 
 export const metadata: Metadata = {
@@ -81,8 +89,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#6366f1" },
-    { media: "(prefers-color-scheme: dark)", color: "#a855f7" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#1c1928" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -100,7 +108,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className={plusJakartaSans.variable} suppressHydrationWarning>
+    <html lang="es" className={`${onest.variable} ${unbounded.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <Script
@@ -113,7 +121,7 @@ export default function RootLayout({
         <ClientLayout>
           {children}
         </ClientLayout>
-        <HomepagePrompt />
+        <Feedback />
       </body>
     </html>
   );
