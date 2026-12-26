@@ -3,13 +3,20 @@
 import { createClient } from '@/lib/supabase/client'
 import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { toast } from '@/lib/feedback'
+import { startNavigation } from '@/lib/motion'
 import { refreshPublicList } from '@/lib/revalidate'
 import { useParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { ArrowLeft, Save, Clock, Eye, Code, AlertCircle, Trash2, ImageIcon, X, Youtube, Link as LinkIcon, HelpCircle } from 'lucide-react'
-import Image from 'next/image'
-import MarkdownContent from '@/components/MarkdownContent'
+import { AutoHeight } from '@/components/motion/AutoHeight'
+import { FadeImage } from '@/components/motion/FadeImage'
+import { Pending } from '@/components/motion/Pending'
+import { Collapse, Presence } from '@/components/motion/Presence'
+import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
+import { SwapMotion } from '@/components/motion/SwapMotion'
+import MarkdownContent, { preloadCodeBlock } from '@/components/MarkdownContent'
 import TagInput from '@/components/TagInput'
 import { validateFile } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
@@ -41,6 +48,7 @@ export default function EditPostPage() {
   const [tags, setTags] = useState<string[]>([])
   const [image, setImage] = useState<File | null>(null)
   const [imagePreview, setImagePreview] = useState<string | null>(null)
+  const [preparingImage, setPreparingImage] = useState(false)
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null)
   const [groupTags, setGroupTags] = useState<GroupTag[]>([])
   const [loading, setLoading] = useState(true)
@@ -48,7 +56,7 @@ export default function EditPostPage() {
   const [showPreview, setShowPreview] = useState(false)
   const [showMarkdownHelp, setShowMarkdownHelp] = useState(false)
   const [editMode, setEditMode] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [timeRemaining, setTimeRemaining] = useState<number>(0)
   const [isAuthorized, setIsAuthorized] = useState(false)
   const [isAdmin, setIsAdmin] = useState(false)
@@ -109,6 +117,7 @@ export default function EditPostPage() {
         const { data: { user } } = await supabase.auth.getUser()
         
         if (!user) {
+          startNavigation()
           router.push(`/post/${postId}`)
           return
         }
@@ -131,6 +140,7 @@ export default function EditPostPage() {
         setIsAdmin(userIsAdmin)
 
         if (postError || !postData) {
+          startNavigation()
           router.push('/')
           return
         }
@@ -138,6 +148,7 @@ export default function EditPostPage() {
         // Solo el autor o un admin del sitio: los moderadores de canal no
         // pueden editar posts ajenos
         if (postData.user_id !== user.id && !userIsAdmin) {
+          startNavigation()
           router.push(`/post/${postId}`)
           return
         }
@@ -148,6 +159,7 @@ export default function EditPostPage() {
         if (!userIsAdmin && postData.status === 'published') {
           remaining = checkEditWindow(postData.created_at)
           if (remaining <= 0) {
+            startNavigation()
             router.push(`/post/${postId}`)
             return
           }
@@ -180,7 +192,7 @@ export default function EditPostPage() {
           }
         }
       } catch {
-        setError('Error al cargar el post')
+        setLoadError('Error al cargar el post')
       } finally {
         setLoading(false)
       }
@@ -196,6 +208,7 @@ export default function EditPostPage() {
       setTimeRemaining((prev) => {
         if (prev <= 1) {
           clearInterval(timer)
+          startNavigation()
           router.push(`/post/${postId}`)
           return 0
         }
@@ -215,16 +228,17 @@ export default function EditPostPage() {
       })
 
       if (!validation.valid) {
-        setError(validation.error || 'Error al validar la imagen')
+        toast.error(validation.error || 'Error al validar la imagen')
         return
       }
 
-      // Comprimir imagen antes de mostrarla
+      setPreparingImage(true)
       const compressedFile = await compressImage(file)
       setImage(compressedFile)
       const reader = new FileReader()
       reader.onloadend = () => {
         setImagePreview(reader.result as string)
+        setPreparingImage(false)
       }
       reader.readAsDataURL(compressedFile)
     }
@@ -254,16 +268,18 @@ export default function EditPostPage() {
           })
 
           if (!validation.valid) {
-            setError(validation.error || 'Imagen no válida')
+            toast.error(validation.error || 'Imagen no válida')
             return
           }
 
+          setPreparingImage(true)
           const compressedFile = await compressImage(file)
           setImage(compressedFile)
           setExistingImageUrl(null)
           const reader = new FileReader()
           reader.onloadend = () => {
             setImagePreview(reader.result as string)
+            setPreparingImage(false)
           }
           reader.readAsDataURL(compressedFile)
         }
@@ -319,7 +335,7 @@ export default function EditPostPage() {
     })
 
     if (!validation.valid) {
-      setError(validation.error || 'Error al validar la imagen')
+      toast.error(validation.error || 'Error al validar la imagen')
       return null
     }
 
@@ -347,7 +363,6 @@ export default function EditPostPage() {
     if (!post) return
     
     setDeleting(true)
-    setError(null)
 
     try {
       const { data: deletedRows, error: deleteError } = await supabase
@@ -377,16 +392,19 @@ export default function EditPostPage() {
           .single()
         
         if (groupData) {
+          startNavigation()
           router.push(`/channel/${groupData.slug}`)
         } else {
+          startNavigation()
           router.push('/')
         }
       } else {
+        startNavigation()
         router.push('/')
       }
       router.refresh()
     } catch (error) {
-      setError(getErrorMessage(error, 'Error al eliminar el post'))
+      toast.error(getErrorMessage(error, 'Error al eliminar el post'))
       setDeleting(false)
       setShowDeleteConfirm(false)
     }
@@ -396,23 +414,22 @@ export default function EditPostPage() {
     e.preventDefault()
     
     if (!title.trim()) {
-      setError('El título es obligatorio')
+      toast.error('El título es obligatorio')
       return
     }
 
     if (hasTimeLimit && timeRemaining <= 0) {
-      setError('El tiempo de edición ha expirado')
+      toast.error('El tiempo de edición ha expirado')
       return
     }
 
     const videoUrl = normalizeYouTubeUrl(youtubeUrl)
     if (youtubeUrl.trim() && !videoUrl) {
-      setError('La URL de YouTube no es válida')
+      toast.error('La URL de YouTube no es válida')
       return
     }
 
     setSaving(true)
-    setError(null)
 
     try {
       let imageUrl = existingImageUrl
@@ -421,7 +438,6 @@ export default function EditPostPage() {
       if (image) {
         const uploadedUrl = await uploadImage(image)
         if (!uploadedUrl) {
-          setError('Error al subir la imagen')
           setSaving(false)
           return
         }
@@ -458,32 +474,63 @@ export default function EditPostPage() {
       }
 
       await refreshPublicList('posts')
+      startNavigation()
       router.push(`/post/${postId}`)
       router.refresh()
     } catch (error) {
-      setError(getErrorMessage(error, 'Error al actualizar el post'))
+      toast.error(getErrorMessage(error, 'Error al actualizar el post'))
       setSaving(false)
     }
   }
 
-  if (loading) {
+  const loadErrorBox = loadError && (
+    <div className="mb-6 bg-destructive/10 border border-destructive/30 rounded-xl p-4 flex items-center gap-3">
+      <AlertCircle className="h-5 w-5 text-destructive flex-shrink-0" />
+      <p className="text-sm text-destructive">{loadError}</p>
+    </div>
+  )
+
+  if (loading || !isAuthorized || !post) {
+    if (loadErrorBox) {
+      return (
+        <main className="fade-in min-h-screen bg-background">
+          <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-16">{loadErrorBox}</div>
+        </main>
+      )
+    }
+
+    // Sin permiso se está redirigiendo: el esqueleto evita una página en blanco.
     return (
-      <main className="min-h-screen bg-background">
+      <main className="min-h-screen bg-background" aria-busy="true">
         <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-16">
-          <div className="flex items-center justify-center h-64">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+          <div className="flex items-center justify-between mb-6">
+            <div className="skeleton h-8 w-40" />
+            <div className="skeleton h-8 w-36" />
+          </div>
+          <div className="bg-card border border-border rounded-xl p-6">
+            <div className="skeleton mb-2 h-5 w-16" />
+            <div className="skeleton mb-5 h-[46px]" />
+            <div className="skeleton mb-2 h-5 w-48" />
+            <div className="skeleton mb-3 mt-3 h-[38px]" />
+            <div className="skeleton mb-5 h-4 w-64" />
+            <div className="skeleton mb-2 h-5 w-32" />
+            <div className="skeleton mb-5 h-40" />
+            <div className="skeleton mb-2 h-5 w-44" />
+            <div className="skeleton mb-6 h-[46px]" />
+            <div className="skeleton mb-2 h-[30px] w-24" />
+            <div className="skeleton mb-6 h-[188px]" />
+            <div className="flex items-center justify-between gap-3">
+              <div className="skeleton h-[38px] w-36" />
+              <div className="skeleton h-[38px] w-40" />
+            </div>
           </div>
         </div>
       </main>
     )
   }
 
-  if (!isAuthorized || !post) {
-    return null
-  }
-
   return (
-    <main className="min-h-screen bg-background">
+    <main className="fade-in min-h-screen bg-background">
       <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-16">
         <div className="flex items-center justify-between mb-6">
           <Link href={`/post/${postId}`} className="flex items-center gap-2 hover:opacity-80 transition-opacity">
@@ -496,7 +543,7 @@ export default function EditPostPage() {
               <span>Sin límite de tiempo (Admin)</span>
             </div>
           ) : hasTimeLimit ? (
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium ${
+            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium tabular-nums transition-colors duration-300 ease-out ${
               timeRemaining < 60 
                 ? 'bg-destructive/10 text-destructive' 
                 : 'bg-up/10 text-up'
@@ -507,12 +554,7 @@ export default function EditPostPage() {
           ) : null}
         </div>
 
-        {error && (
-          <div className="mb-6 bg-destructive/10 border border-destructive/30 rounded-xl p-4 flex items-center gap-3">
-            <AlertCircle className="h-5 w-5 text-destructive flex-shrink-0" />
-            <p className="text-sm text-destructive">{error}</p>
-          </div>
-        )}
+        {loadErrorBox}
 
         <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6">
           <div className="mb-5">
@@ -550,42 +592,61 @@ export default function EditPostPage() {
             <label className="block text-sm font-medium text-foreground mb-2">
               Imagen (opcional)
             </label>
-            {(imagePreview || existingImageUrl) ? (
-              <div className="relative w-full h-64 rounded-xl overflow-hidden border border-border">
-                <Image
-                  src={imagePreview || existingImageUrl || ''}
-                  alt="Preview"
-                  fill
-                  className="object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={removeImage}
-                  aria-label="Quitar imagen"
-                  disabled={saving}
-                  className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors shadow-lg disabled:opacity-50"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            ) : (
-              <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
-                <div className="flex flex-col items-center px-4 text-center">
-                  <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
-                    <ImageIcon className="h-6 w-6 text-muted-foreground" />
-                  </div>
-                  <span className="text-sm text-muted-foreground">Elige una imagen</span>
-                  <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
+            <AutoHeight id={imagePreview || existingImageUrl || 'empty'}>
+              {(imagePreview || existingImageUrl) ? (
+                <div className="relative w-full h-64 rounded-xl overflow-hidden border border-border">
+                  <FadeImage
+                    src={imagePreview || existingImageUrl || ''}
+                    alt="Preview"
+                    fill
+                    className="object-cover"
+                  />
+                  <Presence>
+                    {preparingImage && (
+                      <div className="fade-in absolute left-0 top-0 flex h-full w-full items-center justify-center gap-2 rounded-xl bg-background/80 text-sm" role="status">
+                        <span aria-hidden className="spinner" />
+                        Preparando imagen...
+                      </div>
+                    )}
+                  </Presence>
+                  <button
+                    type="button"
+                    onClick={removeImage}
+                    aria-label="Quitar imagen"
+                    disabled={saving}
+                    className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition shadow-lg disabled:opacity-50"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageChange}
-                  className="sr-only"
-                  disabled={saving}
-                />
-              </label>
-            )}
+              ) : (
+                <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
+                  <SwapMotion id={preparingImage ? 'preparing' : 'empty'} className="flex flex-col items-center px-4 text-center">
+                    {preparingImage ? (
+                      <span className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                        <span aria-hidden className="spinner" />
+                        Preparando imagen...
+                      </span>
+                    ) : (
+                      <>
+                        <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
+                          <ImageIcon className="h-6 w-6 text-muted-foreground" />
+                        </div>
+                        <span className="text-sm text-muted-foreground">Elige una imagen</span>
+                        <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
+                      </>
+                    )}
+                  </SwapMotion>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageChange}
+                    className="sr-only"
+                    disabled={saving}
+                  />
+                </label>
+              )}
+            </AutoHeight>
           </div>
 
           {/* YouTube Video */}
@@ -595,53 +656,56 @@ export default function EditPostPage() {
               Video de YouTube
               <span className="text-xs text-muted-foreground font-normal ml-2">(opcional)</span>
             </label>
-            <div className="flex gap-2">
-              <div className="flex-1 relative">
-                <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <input
-                  type="url"
-                  id="youtubeUrl"
-                  value={youtubeUrl}
-                  onChange={handleYoutubeUrlChange}
-                  placeholder="https://youtube.com/watch?v=..."
-                  className="field pl-10"
-                  disabled={saving}
-                />
-              </div>
-              {youtubeThumbnail && (
-                <button
-                  type="button"
-                  onClick={useYoutubeThumbnail}
-                  className="btn btn-primary"
-                  disabled={saving}
-                >
-                  Usar thumbnail
-                </button>
-              )}
-              {youtubeUrl && (
-                <button
-                  type="button"
-                  onClick={removeYoutube}
-                  aria-label="Quitar video"
-                  className="btn btn-outline"
-                  disabled={saving}
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
+            <div className="relative">
+              <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input
+                type="url"
+                id="youtubeUrl"
+                value={youtubeUrl}
+                onChange={handleYoutubeUrlChange}
+                placeholder="https://youtube.com/watch?v=..."
+                className="field pl-10 pr-12"
+                disabled={saving}
+              />
+              {/* Dentro del campo: al aparecer no estrecha lo que se está escribiendo. */}
+              <Presence>
+                {youtubeUrl && (
+                  <div className="fade-in absolute inset-y-0 right-1 flex items-center">
+                    <button
+                      type="button"
+                      onClick={removeYoutube}
+                      aria-label="Quitar video"
+                      className="icon-btn h-9 w-9"
+                      disabled={saving}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </Presence>
             </div>
-            {youtubeThumbnail && (
-              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <Image
-                  src={youtubeThumbnail}
-                  alt="Thumbnail"
-                  width={120}
-                  height={68}
-                  className="rounded object-cover"
-                />
-                <span>Thumbnail listo para usar</span>
-              </div>
-            )}
+            <Collapse open={Boolean(youtubeThumbnail)}>
+              {youtubeThumbnail && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 text-xs text-muted-foreground">
+                  <FadeImage
+                    src={youtubeThumbnail}
+                    alt="Thumbnail"
+                    width={120}
+                    height={68}
+                    className="rounded object-cover"
+                  />
+                  <span>Thumbnail listo para usar</span>
+                  <button
+                    type="button"
+                    onClick={useYoutubeThumbnail}
+                    className="btn btn-primary ml-auto"
+                    disabled={saving}
+                  >
+                    Usar thumbnail
+                  </button>
+                </div>
+              )}
+            </Collapse>
           </div>
 
           <div className="mb-6">
@@ -653,90 +717,104 @@ export default function EditPostPage() {
                 <button
                   type="button"
                   onClick={() => setShowMarkdownHelp(!showMarkdownHelp)}
+                  aria-expanded={showMarkdownHelp}
                   className="text-xs text-primary hover:underline flex items-center gap-1"
                   disabled={saving}
                 >
                   <HelpCircle className="h-3 w-3" />
-                  {showMarkdownHelp ? 'Ocultar ayuda' : 'Usar Markdown'}
+                  <SwapMotion as="span" id={showMarkdownHelp ? 'hide' : 'show'}>
+                    {showMarkdownHelp ? 'Ocultar ayuda' : 'Usar Markdown'}
+                  </SwapMotion>
                 </button>
-                <div className="flex items-center gap-1 border border-input rounded-lg overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditMode(true)
-                      setShowPreview(false)
-                    }}
-                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
-                      editMode && !showPreview
-                        ? 'bg-primary text-primary-foreground'
-                        : 'hover:bg-muted'
-                    }`}
-                    disabled={saving}
-                  >
-                    <Code className="h-3 w-3" />
-                    Editar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditMode(false)
-                      setShowPreview(true)
-                    }}
-                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
-                      showPreview && !editMode
-                        ? 'bg-primary text-primary-foreground'
-                        : 'hover:bg-muted'
-                    }`}
-                    disabled={saving}
-                  >
-                    <Eye className="h-3 w-3" />
-                    Vista previa
-                  </button>
+                <div className="border border-input rounded-lg overflow-hidden">
+                  <div className="relative flex items-center gap-1">
+                    <SlidingIndicator className="bg-primary" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(true)
+                        setShowPreview(false)
+                      }}
+                      aria-pressed={editMode && !showPreview}
+                      className={`relative whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
+                        editMode && !showPreview
+                          ? 'indicated bg-primary text-primary-foreground'
+                          : 'hover:bg-muted'
+                      }`}
+                      disabled={saving}
+                    >
+                      <Code className="h-3 w-3" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(false)
+                        setShowPreview(true)
+                      }}
+                      onPointerEnter={preloadCodeBlock}
+                      onFocus={preloadCodeBlock}
+                      aria-pressed={showPreview && !editMode}
+                      className={`relative whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
+                        showPreview && !editMode
+                          ? 'indicated bg-primary text-primary-foreground'
+                          : 'hover:bg-muted'
+                      }`}
+                      disabled={saving}
+                    >
+                      <Eye className="h-3 w-3" />
+                      Vista previa
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {showMarkdownHelp && (
-              <div className="mb-3 bg-muted/50 rounded-lg p-3 text-xs">
-                <p className="font-medium text-foreground mb-2">Sintaxis Markdown:</p>
-                <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                  <div><code className="bg-background px-1 rounded">**texto**</code> negrita</div>
-                  <div><code className="bg-background px-1 rounded">*texto*</code> cursiva</div>
-                  <div><code className="bg-background px-1 rounded">`código`</code> código inline</div>
-                  <div><code className="bg-background px-1 rounded">```código```</code> bloque</div>
-                  <div><code className="bg-background px-1 rounded">[texto](url)</code> enlace</div>
-                  <div><code className="bg-background px-1 rounded">- item</code> lista</div>
-                  <div><code className="bg-background px-1 rounded"># título</code> título</div>
-                  <div><code className="bg-background px-1 rounded">&gt; quote</code> cita</div>
+            <Collapse open={showMarkdownHelp}>
+              <div className="pb-3">
+                <div className="bg-muted/50 rounded-lg p-3 text-xs">
+                  <p className="font-medium text-foreground mb-2">Sintaxis Markdown:</p>
+                  <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                    <div><code className="bg-background px-1 rounded">**texto**</code> negrita</div>
+                    <div><code className="bg-background px-1 rounded">*texto*</code> cursiva</div>
+                    <div><code className="bg-background px-1 rounded">`código`</code> código inline</div>
+                    <div><code className="bg-background px-1 rounded">```código```</code> bloque</div>
+                    <div><code className="bg-background px-1 rounded">[texto](url)</code> enlace</div>
+                    <div><code className="bg-background px-1 rounded">- item</code> lista</div>
+                    <div><code className="bg-background px-1 rounded"># título</code> título</div>
+                    <div><code className="bg-background px-1 rounded">&gt; quote</code> cita</div>
+                  </div>
                 </div>
               </div>
-            )}
+            </Collapse>
 
-            {showPreview ? (
-              <div className="w-full min-h-[150px] p-3 bg-muted border border-input rounded-lg">
-                {content ? (
-                  <MarkdownContent content={content} />
-                ) : (
-                  <p className="text-muted-foreground text-sm italic">Sin contenido...</p>
-                )}
-              </div>
-            ) : (
-              <textarea
-                id="content"
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder={`Comparte tus ideas, código o experiencias...
+            <AutoHeight id={showPreview ? 'preview' : 'edit'}>
+              {showPreview ? (
+                <div className="w-full min-h-[150px] p-3 bg-muted border border-input rounded-lg">
+                  {content ? (
+                    <MarkdownContent content={content} />
+                  ) : (
+                    <p className="text-muted-foreground text-sm italic">Sin contenido...</p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  id="content"
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  placeholder={`Comparte tus ideas, código o experiencias...
 
 Puedes usar Markdown:
 - **negrita**
 - *cursiva*
 - \`código\`
 - [links](https://ejemplo.com)`}
-                className="field resize-none font-mono text-sm"
-                rows={8}
-                disabled={saving}
-              />
-            )}
+                  className="field resize-none font-mono text-sm"
+                  rows={8}
+                  disabled={saving}
+                />
+              )}
+            </AutoHeight>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -761,8 +839,10 @@ Puedes usar Markdown:
                 disabled={saving || !title.trim() || (hasTimeLimit && timeRemaining <= 0) || !hasChanges()}
                 className="btn btn-primary"
               >
-                <Save className="h-4 w-4" />
-                {saving ? 'Guardando...' : 'Guardar cambios'}
+                <Pending on={saving}>
+                  <Save className="h-4 w-4" />
+                  Guardar cambios
+                </Pending>
               </button>
             </div>
           </div>
@@ -791,28 +871,32 @@ Puedes usar Markdown:
       </div>
 
       {/* Diálogo de confirmación de eliminación */}
-      {showDeleteConfirm && (
-        <Dialog title="¿Eliminar este post?" onClose={() => !deleting && setShowDeleteConfirm(false)}>
-          <p className="mt-2 text-muted-foreground">Dejará de verse para todos.</p>
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                onClick={() => setShowDeleteConfirm(false)}
-                disabled={deleting}
-                className="btn btn-outline"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleDelete}
-                disabled={deleting}
-                className="btn btn-danger"
-              >
-                <Trash2 className="h-4 w-4" />
-                {deleting ? 'Eliminando...' : 'Eliminar'}
-              </button>
-            </div>
-        </Dialog>
-      )}
+      <Presence>
+        {showDeleteConfirm && (
+          <Dialog title="¿Eliminar este post?" onClose={() => !deleting && setShowDeleteConfirm(false)}>
+            <p className="mt-2 text-muted-foreground">Dejará de verse para todos.</p>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  onClick={() => setShowDeleteConfirm(false)}
+                  disabled={deleting}
+                  className="btn btn-outline"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleDelete}
+                  disabled={deleting}
+                  className="btn btn-danger"
+                >
+                  <Pending on={deleting}>
+                    <Trash2 className="h-4 w-4" />
+                    Eliminar
+                  </Pending>
+                </button>
+              </div>
+          </Dialog>
+        )}
+      </Presence>
     </main>
   )
 }

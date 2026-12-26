@@ -23,7 +23,7 @@ export default function ChannelSelector({
 }: ChannelSelectorProps) {
   if (groups.length === 0) {
     return (
-      <div className="p-4 bg-up/10 border border-up/30 rounded-lg">
+      <div className="mb-5 p-4 bg-up/10 border border-up/30 rounded-lg">
         <p className="text-sm text-up">
           No tienes acceso a ningún canal.{' '}
           <Link href="/channels" className="underline ml-1">

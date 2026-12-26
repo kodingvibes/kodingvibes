@@ -10,7 +10,8 @@ type DocumentWithTransition = {
 
 interface ThemeContextType {
   theme: Theme
-  toggleTheme: () => void
+  /** El botón pulsado: de ahí sale el tema nuevo. */
+  toggleTheme: (origin?: Element) => void
   mounted: boolean
 }
 
@@ -19,6 +20,13 @@ const ThemeContext = createContext<ThemeContextType>({
   toggleTheme: () => {},
   mounted: false,
 })
+
+// La barra del navegador sigue al tema elegido, no al del sistema.
+const paintBrowserBar = (theme: Theme) => {
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute('content', theme === 'dark' ? '#1c1928' : '#ffffff')
+  })
+}
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>('light')
@@ -30,29 +38,36 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (savedTheme) {
       setTheme(savedTheme)
       document.documentElement.classList.toggle('dark', savedTheme === 'dark')
+      paintBrowserBar(savedTheme)
     } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
       setTheme('dark')
       document.documentElement.classList.add('dark')
     }
   }, [])
 
-  const toggleTheme = () => {
+  const toggleTheme = (origin?: Element) => {
     const newTheme = theme === 'light' ? 'dark' : 'light'
     const apply = () => {
       document.documentElement.classList.toggle('dark', newTheme === 'dark')
+      paintBrowserBar(newTheme)
     }
     setTheme(newTheme)
     localStorage.setItem('theme', newTheme)
 
-    // El tema nuevo se extiende desde el botón. Donde no hay View Transitions,
-    // o si se pidió menos movimiento, cambia de golpe.
-    const start = (document as unknown as DocumentWithTransition).startViewTransition
-    if (!start || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       apply()
       return
     }
 
-    const rect = document.activeElement?.getBoundingClientRect()
+    // El tema nuevo se extiende desde el botón; sin View Transitions, funde.
+    const start = (document as unknown as DocumentWithTransition).startViewTransition
+    if (!start) {
+      apply()
+      document.body.animate?.([{ opacity: 0.4 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+      return
+    }
+
+    const rect = origin?.getBoundingClientRect()
     const x = rect?.width ? rect.left + rect.width / 2 : window.innerWidth
     const y = rect?.width ? rect.top + rect.height / 2 : 0
     const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))

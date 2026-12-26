@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { lockScroll } from '@/lib/scroll-lock'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'
 
@@ -28,8 +29,7 @@ export function Dialog({ title, onClose, size = 'sm', dismissible = true, childr
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
     const panel = panelRef.current
-    const overflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    const unlock = lockScroll()
     panel?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -54,8 +54,9 @@ export function Dialog({ title, onClose, size = 'sm', dismissible = true, childr
     document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      document.body.style.overflow = overflow
-      opener?.focus()
+      unlock()
+      // Mientras se cierra, el foco puede haber pasado ya a otro sitio.
+      if (!document.activeElement || document.activeElement === document.body) opener?.focus()
     }
   }, [])
 

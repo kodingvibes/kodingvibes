@@ -2,8 +2,8 @@
 
 import PostCard from '@/components/PostCard'
 import ChannelRail from '@/components/ChannelRail'
+import { SwapMotion } from '@/components/motion/SwapMotion'
 import SortTabs from '@/components/SortTabs'
-import { NavPending } from '@/components/ui/NavPending'
 import { createClient } from '@/lib/supabase/client'
 import { Link } from '@/i18n/navigation'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
@@ -141,8 +141,6 @@ export default function HomeFeed({
     }
   }, [currentUserId, posts])
 
-  const showIntro = !selectedGroup && page === 1
-
   return (
     <main className="mx-auto grid max-w-6xl grid-cols-1 gap-x-12 gap-y-6 px-4 pb-32 pt-6 sm:px-6 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:px-8 lg:pb-16 lg:pt-10">
       <ChannelRail
@@ -153,11 +151,11 @@ export default function HomeFeed({
 
       <div className="min-w-0">
         <header className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+          <SwapMotion id={activeChannelSlug ?? ''}>
             <h1 className="font-display text-xl font-semibold leading-tight sm:text-2xl">
               {selectedGroup ? selectedGroup.name : 'Programar con IA, en español'}
             </h1>
-            {showIntro && (
+            {!selectedGroup && (
               <p className="mt-2 text-muted-foreground">
                 Prompts, herramientas y proyectos que comparte la comunidad.
               </p>
@@ -168,14 +166,14 @@ export default function HomeFeed({
                 className="mt-2 inline-block text-sm font-semibold text-primary hover:underline"
               >
                 Ver la página del canal
-                <NavPending />
               </Link>
             )}
-          </div>
+          </SwapMotion>
           <SortTabs sort={sort} hrefFor={(value) => feedHref(activeChannelSlug, value)} />
         </header>
 
-        <div id="posts" className="scroll-mt-20">
+        <div id="posts" className="feed-list scroll-mt-20">
+          <SwapMotion id={`${activeChannelSlug} ${sort} ${page}`}>
           {posts.length > 0 ? (
             posts.map((post, index) => (
               <PostCard
@@ -206,6 +204,7 @@ export default function HomeFeed({
               )}
             </div>
           )}
+          </SwapMotion>
         </div>
 
         {(page > 1 || hasMore) && (
@@ -214,7 +213,6 @@ export default function HomeFeed({
               <Link href={feedHref(activeChannelSlug, sort, page - 1)} rel="prev" className="btn btn-outline">
                 <ArrowLeft className="h-4 w-4" />
                 Anterior
-                <NavPending />
               </Link>
             ) : (
               <span />
@@ -228,7 +226,6 @@ export default function HomeFeed({
               >
                 Siguiente
                 <ArrowRight className="h-4 w-4" />
-                <NavPending />
               </Link>
             ) : (
               <span />

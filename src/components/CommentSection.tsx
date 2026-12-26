@@ -2,11 +2,17 @@
 
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
-import { useEffect, useState, useCallback } from 'react'
-import MarkdownContent from './MarkdownContent'
+import { useEffect, useRef, useState, useCallback } from 'react'
+import { AutoHeight } from './motion/AutoHeight'
+import { ListMotion } from './motion/ListMotion'
+import { Pending } from './motion/Pending'
+import { Collapse, Presence } from './motion/Presence'
+import { SwapMotion } from './motion/SwapMotion'
+import MarkdownContent, { preloadCodeBlock } from './MarkdownContent'
 import VoteControl from './VoteControl'
 import { UserAvatar } from './ui/Avatar'
 import { Send, Eye, MoreVertical, Trash2 } from 'lucide-react'
+import { canAnimate, NAVIGATE_END_EVENT } from '@/lib/motion'
 import { confirmAction, requireAuth, toast } from '@/lib/feedback'
 import { plural, timeAgo } from '@/lib/format'
 import { validateString, checkUserRateLimit } from '@/lib/security/validation'
@@ -48,7 +54,8 @@ interface CommentItemProps {
   currentUserId: string | null
   isAdmin: boolean
   replyTo: string | null
-  loading: boolean
+  /** Qué formulario se está enviando: 'root' o el comentario al que responde. */
+  submitting: string | null
   onReplyClick: (commentId: string) => void
   onSubmitReply: (content: string, commentId: string) => void
   onVote: (commentId: string, value: number) => void
@@ -88,7 +95,7 @@ const ReplyForm = ({
         e.preventDefault()
         onSubmit(content)
       }}
-      className="fade-in mt-3"
+      className="pt-3"
     >
       <textarea
         value={content}
@@ -106,8 +113,10 @@ const ReplyForm = ({
           disabled={loading || !content.trim()}
           className="btn btn-primary"
         >
-          <Send className="h-4 w-4" />
-          Responder
+          <Pending on={loading}>
+            <Send className="h-4 w-4" />
+            Responder
+          </Pending>
         </button>
       </div>
     </form>
@@ -121,7 +130,7 @@ const CommentItem = ({
   currentUserId,
   isAdmin,
   replyTo,
-  loading,
+  submitting,
   onReplyClick,
   onSubmitReply,
   onVote,
@@ -133,6 +142,7 @@ const CommentItem = ({
   children
 }: CommentItemProps) => {
   const [menuOpen, setMenuOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const voteDisabled = voteLoading === comment.id || !votesReady
   const isDeleting = deletingId === comment.id
   const profileHref = getPublicProfileHref(comment.users?.username, comment.user_id)
@@ -143,6 +153,7 @@ const CommentItem = ({
   const author = `@${comment.users?.username || comment.users?.name || 'anónimo'}`
 
   const handleDelete = async () => {
+    triggerRef.current?.focus()
     setMenuOpen(false)
     const confirmed = await confirmAction(
       isOwner ? '¿Eliminar tu comentario?' : '¿Eliminar este comentario como administrador?'
@@ -152,7 +163,12 @@ const CommentItem = ({
 
   return (
     <div className={depth > 0 ? threadClass(depth) : ''}>
-      <div className={`py-4 ${dimmed || isDeleting ? 'opacity-50' : ''}`}>
+      <div
+        id={`comment-${comment.id}`}
+        tabIndex={-1}
+        aria-busy={isDeleting}
+        className={`scroll-mt-20 py-4 outline-none transition-opacity duration-200 ${dimmed || isDeleting ? 'opacity-50' : ''}`}
+      >
         <div className="mb-1.5 flex items-center gap-2 text-sm text-muted-foreground">
           <Link href={profileHref} prefetch={false} className="inline-flex items-center gap-2 font-semibold text-foreground hover:underline">
             <UserAvatar name={author} src={comment.users?.avatar_url} />
@@ -161,6 +177,7 @@ const CommentItem = ({
           <time dateTime={comment.created_at}>{timeAgo(comment.created_at)}</time>
         </div>
 
+        <AutoHeight id={isDeleted ? 'eliminado' : 'visible'}>
         {isDeleted ? (
           <p className="text-sm text-muted-foreground">Comentario eliminado</p>
         ) : (
@@ -180,14 +197,17 @@ const CommentItem = ({
               <button
                 onClick={() => onReplyClick(comment.id)}
                 aria-expanded={replyTo === comment.id}
-                className="rounded-lg px-2.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="min-w-[5.75rem] rounded-lg px-2.5 py-1.5 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95"
               >
-                {replyTo === comment.id ? 'Cancelar' : 'Responder'}
+                <SwapMotion as="span" id={String(replyTo === comment.id)} className="inline-block">
+                  {replyTo === comment.id ? 'Cancelar' : 'Responder'}
+                </SwapMotion>
               </button>
             )}
             {canModerate && (
               <div className="relative">
                 <button
+                  ref={triggerRef}
                   onClick={() => setMenuOpen((open) => !open)}
                   className="icon-btn h-8 w-8"
                   aria-label="Opciones del comentario"
@@ -195,7 +215,7 @@ const CommentItem = ({
                 >
                   <MoreVertical className="h-4 w-4" />
                 </button>
-                {menuOpen && (
+                <Presence>{menuOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden />
                     <div className="menu absolute right-0 z-50 mt-1 w-40">
@@ -205,15 +225,16 @@ const CommentItem = ({
                       </button>
                     </div>
                   </>
-                )}
+                )}</Presence>
               </div>
             )}
           </div>
         )}
+        </AutoHeight>
 
-        {replyTo === comment.id && (
-          <ReplyForm loading={loading} onSubmit={(content) => onSubmitReply(content, comment.id)} />
-        )}
+        <Collapse open={replyTo === comment.id}>
+          <ReplyForm loading={submitting === comment.id} onSubmit={(content) => onSubmitReply(content, comment.id)} />
+        </Collapse>
       </div>
 
       {children}
@@ -236,7 +257,7 @@ const HiddenComment = ({
     <div className={depth > 0 ? threadClass(depth) : ''}>
       <button
         onClick={() => onShow(comment.id)}
-        className="flex items-center gap-2 py-3 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        className="flex items-center gap-2 py-3 text-sm text-muted-foreground transition hover:text-foreground active:opacity-70"
       >
         <Eye className="h-4 w-4" />
         Mostrar comentario con {plural(comment.vote_count, 'voto')}
@@ -252,7 +273,10 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
   const [loaded, setLoaded] = useState(false)
   const [newComment, setNewComment] = useState('')
   const [replyTo, setReplyTo] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [submitting, setSubmitting] = useState<string | null>(null)
+  // Comentario que hay que enseñar: el del enlace o el recién publicado.
+  const [targetId, setTargetId] = useState<string | null>(null)
+  const [retrying, setRetrying] = useState(false)
   const [userVotes, setUserVotes] = useState<Map<string, number>>(new Map())
   const [votesReady, setVotesReady] = useState(false)
   const [voteLoading, setVoteLoading] = useState<string | null>(null)
@@ -295,7 +319,6 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
 
   const fetchComments = useCallback(async () => {
     try {
-      setError(null)
       const { data, error: commentsError } = await supabase
         .from('comments')
         .select(`
@@ -334,6 +357,8 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
           }
         })
 
+        if (normalizedData.some(comment => comment.content.includes('```'))) preloadCodeBlock()
+        setError(null)
         setComments(rootComments)
         setLoaded(true)
       }
@@ -347,6 +372,46 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
     fetchComments()
     fetchUserVotes()
   }, [fetchComments, fetchUserVotes])
+
+  // Las notificaciones y el perfil enlazan con ?comment=ID.
+  useEffect(() => {
+    if (!loaded) return
+
+    const showLinked = (refresh: boolean) => {
+      const id = new URLSearchParams(window.location.search).get('comment')
+      if (!id) return
+      setVisibleHidden(prev => new Set(prev).add(id))
+      setTargetId(id)
+      // Puede ser posterior a la última carga.
+      if (refresh && !document.getElementById(`comment-${id}`)) fetchComments()
+    }
+    showLinked(false)
+
+    // Otra notificación del mismo post solo cambia el parámetro.
+    const handleNavigated = () => showLinked(true)
+    window.addEventListener(NAVIGATE_END_EVENT, handleNavigated)
+    return () => window.removeEventListener(NAVIGATE_END_EVENT, handleNavigated)
+  }, [loaded, fetchComments])
+
+  useEffect(() => {
+    if (!targetId) return
+    const row = document.getElementById(`comment-${targetId}`)
+    if (!row) return
+    setTargetId(null)
+
+    const box = row.getBoundingClientRect()
+    if (box.top < 80 || box.bottom > window.innerHeight) {
+      row.scrollIntoView({ block: 'center', behavior: canAnimate() ? 'smooth' : 'auto' })
+    }
+    row.classList.add('flash')
+    setTimeout(() => row.classList.remove('flash'), 1800)
+  }, [targetId, comments, visibleHidden])
+
+  const handleRetry = async () => {
+    setRetrying(true)
+    await fetchComments()
+    setRetrying(false)
+  }
 
   const setUserVote = (commentId: string, value: number | null) => {
     setUserVotes(prev => {
@@ -369,6 +434,8 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
     const diff = (next ?? 0) - (previous ?? 0)
     setVoteLoading(commentId)
     setUserVote(commentId, next)
+    // Que no se esconda bajo el dedo de quien acaba de votarlo.
+    setVisibleHidden(prev => new Set(prev).add(commentId))
     updateCommentVoteCount(commentId, diff)
 
     const undo = (message: string) => {
@@ -446,32 +513,35 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
       return
     }
 
-    setLoading(true)
+    setSubmitting(parentId ?? 'root')
 
     try {
-      const { error: insertError } = await supabase.from('comments').insert({
+      const { data: created, error: insertError } = await supabase.from('comments').insert({
         post_id: postId,
         user_id: currentUserId,
         content: validation.sanitized || content,
         parent_id: parentId || null,
-      })
+      }).select('id').single()
 
       if (insertError) {
         console.error('Error creating comment:', insertError)
         toast.error(getDbErrorMessage(insertError, 'Error al crear el comentario'))
       } else {
+        // Primero llega el comentario y luego se cierra el formulario: así no
+        // hay un hueco sin nada entre uno y otro.
+        await fetchComments()
         if (parentId) {
           setReplyTo(null)
         } else {
           setNewComment('')
         }
-        await fetchComments()
+        setTargetId(created.id)
       }
     } catch (err) {
       console.error('Unexpected error creating comment:', err)
       toast.error('Error al crear el comentario')
     } finally {
-      setLoading(false)
+      setSubmitting(null)
     }
   }
 
@@ -517,6 +587,8 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
   }
 
   const handleShowHidden = (commentId: string) => {
+    // El botón pulsado desaparece: el foco pasa al comentario.
+    setTimeout(() => document.getElementById(`comment-${commentId}`)?.focus({ preventScroll: true }), 0)
     setVisibleHidden(prev => new Set(prev).add(commentId))
   }
 
@@ -534,42 +606,38 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
   const renderComments = (comments: Comment[], depth: number = 0): React.ReactNode[] => {
     return comments.map(comment => {
       const canBeHidden = isHiddenByVotes(comment)
-      const replies = renderComments(comment.replies || [], depth + 1)
+      const replies = <ListMotion grow>{renderComments(comment.replies || [], depth + 1)}</ListMotion>
 
-      if (canBeHidden && !visibleHidden.has(comment.id)) {
-        return (
-          <HiddenComment
-            key={comment.id}
-            comment={comment}
-            depth={depth}
-            onShow={handleShowHidden}
-          >
-            {replies}
-          </HiddenComment>
-        )
-      }
+      const hidden = canBeHidden && !visibleHidden.has(comment.id)
 
       return (
-        <CommentItem
-          key={comment.id}
-          comment={comment}
-          depth={depth}
-          dimmed={canBeHidden}
-          currentUserId={currentUserId}
-          isAdmin={isAdmin}
-          replyTo={replyTo}
-          loading={loading}
-          onReplyClick={handleReplyClick}
-          onSubmitReply={handleSubmit}
-          onVote={handleVote}
-          onDelete={handleDeleteComment}
-          deletingId={deletingId}
-          userVotes={userVotes}
-          votesReady={votesReady}
-          voteLoading={voteLoading}
-        >
-          {replies}
-        </CommentItem>
+        <AutoHeight key={comment.id} id={hidden ? 'oculto' : 'visible'}>
+          {hidden ? (
+            <HiddenComment comment={comment} depth={depth} onShow={handleShowHidden}>
+              {replies}
+            </HiddenComment>
+          ) : (
+            <CommentItem
+              comment={comment}
+              depth={depth}
+              dimmed={canBeHidden}
+              currentUserId={currentUserId}
+              isAdmin={isAdmin}
+              replyTo={replyTo}
+              submitting={submitting}
+              onReplyClick={handleReplyClick}
+              onSubmitReply={handleSubmit}
+              onVote={handleVote}
+              onDelete={handleDeleteComment}
+              deletingId={deletingId}
+              userVotes={userVotes}
+              votesReady={votesReady}
+              voteLoading={voteLoading}
+            >
+              {replies}
+            </CommentItem>
+          )}
+        </AutoHeight>
       )
     })
   }
@@ -597,8 +665,8 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
           />
           <div className="flex items-center justify-between gap-3 px-3 pb-3 pl-4">
             <span className="text-sm text-muted-foreground">Admite Markdown</span>
-            <button type="submit" disabled={loading || !newComment.trim()} className="btn btn-primary">
-              {loading ? 'Enviando' : 'Comentar'}
+            <button type="submit" disabled={submitting !== null || !newComment.trim()} className="btn btn-primary">
+              <Pending on={submitting === 'root'}>Comentar</Pending>
             </button>
           </div>
         </form>
@@ -611,14 +679,14 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
         </div>
       )}
 
-      {error && (
+      <Collapse open={error !== null}>
         <div role="alert" className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-destructive/10 p-4 text-destructive">
           <p>{error}</p>
-          <button onClick={fetchComments} className="btn btn-outline">
-            Reintentar
+          <button onClick={handleRetry} disabled={retrying} className="btn btn-outline">
+            <Pending on={retrying}>Reintentar</Pending>
           </button>
         </div>
-      )}
+      </Collapse>
 
       {hideableComments.length > 0 && (
         <button
@@ -642,9 +710,11 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
             ))}
           </div>
         ) : comments.length === 0 && !error ? (
-          <p className="py-6 text-muted-foreground">Nadie ha comentado todavía. Cuenta qué te parece.</p>
+          <p className="fade-in py-6 text-muted-foreground">Nadie ha comentado todavía. Cuenta qué te parece.</p>
         ) : (
-          renderComments(comments)
+          <ListMotion grow className="fade-in">
+            {renderComments(comments)}
+          </ListMotion>
         )}
       </div>
     </section>

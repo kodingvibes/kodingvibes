@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Lock, Search } from 'lucide-react'
+import { Collapse, Presence } from '@/components/motion/Presence'
 import { ChannelIcon } from '@/components/ui/Avatar'
 import type { Tables } from '@/types/database'
 
@@ -118,13 +119,15 @@ export default function ChannelPicker({
         />
       </button>
 
-      {error && (
-        <div className="mt-3 p-3 bg-destructive/10 border border-destructive/30 rounded-lg">
-          <p className="text-sm text-destructive">{error}</p>
+      <Collapse open={Boolean(error)}>
+        <div className="pt-3">
+          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+            {error}
+          </p>
         </div>
-      )}
+      </Collapse>
 
-      {isOpen && (
+      <Presence>{isOpen && (
         <div className="menu absolute z-50 mt-2 w-full overflow-hidden p-0">
           <div className="p-2 border-b border-border bg-card sticky top-0">
             <div className="relative">
@@ -182,7 +185,7 @@ export default function ChannelPicker({
             )}
           </div>
         </div>
-      )}
+      )}</Presence>
     </div>
   )
 }

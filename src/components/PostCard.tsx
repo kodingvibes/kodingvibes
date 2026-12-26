@@ -1,12 +1,12 @@
 'use client'
 
 import { memo, useState } from 'react'
-import Image from 'next/image'
+import { AutoHeight } from './motion/AutoHeight'
+import { FadeImage } from './motion/FadeImage'
 import { Link } from '@/i18n/navigation'
 import VoteButtons from './VoteButtons'
 import PostActions from './PostActions'
 import { ChannelIcon, UserAvatar } from './ui/Avatar'
-import { NavPending } from './ui/NavPending'
 import { MessageSquare, Bot } from 'lucide-react'
 import { getPublicProfileHref } from '@/lib/profile'
 import { plural, stripMarkdown, timeAgo } from '@/lib/format'
@@ -72,14 +72,6 @@ function PostCard({
   const author = botName || `@${post.users?.username || post.users?.name || 'anónimo'}`
   const postHref = `/post/${post.id}`
 
-  if (post.is_deleted || deleted) {
-    return (
-      <article className="fade-in border-b border-border py-5 text-sm text-muted-foreground">
-        Este post ha sido eliminado
-      </article>
-    )
-  }
-
   const handleDeleted = () => {
     setDeleted(true)
     onDelete?.()
@@ -94,7 +86,7 @@ function PostCard({
         featured ? 'mt-4' : 'mt-3 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:self-start'
       }`}
     >
-      <Image
+      <FadeImage
         src={post.image_url}
         alt=""
         width={1200}
@@ -105,9 +97,20 @@ function PostCard({
     </div>
   )
 
+  if (post.is_deleted || deleted) {
+    return (
+      <AutoHeight id="eliminado">
+        <article className="border-b border-border py-5 text-sm text-muted-foreground">
+          Este post ha sido eliminado
+        </article>
+      </AutoHeight>
+    )
+  }
+
   return (
-    // El enlace del título cubre toda la fila (after:inset-0). Los demás
-    // controles van en z-10 para quedar por encima.
+    <AutoHeight id="post">
+    {/* El enlace del título cubre toda la fila (after:inset-0). Los demás
+        controles van en z-10 para quedar por encima. */}
     <article className="group relative border-b border-border py-5 sm:py-6">
       <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
         {showChannel && post.groups && (
@@ -118,13 +121,12 @@ function PostCard({
           >
             <ChannelIcon channel={post.groups} size={22} />
             <span className="truncate">{post.groups.name}</span>
-            <NavPending />
           </Link>
         )}
         <Link
           href={getPublicProfileHref(post.users?.username, post.user_id)}
           prefetch={false}
-          className="relative z-10 inline-flex min-w-0 items-center gap-1.5 hover:text-foreground"
+          className="relative z-10 inline-flex min-w-0 items-center gap-1.5 transition-colors hover:text-foreground active:text-foreground"
         >
           {(!showChannel || !post.groups) && <UserAvatar name={author} src={post.users?.avatar_url} size={22} />}
           <span className="truncate">{author}</span>
@@ -159,9 +161,8 @@ function PostCard({
               featured ? 'text-2xl' : 'text-lg'
             }`}
           >
-            <Link href={postHref} prefetch={false} className="after:absolute after:inset-0">
+            <Link href={postHref} prefetch={false} className="transition-colors after:absolute after:inset-0 active:text-primary">
               {post.title}
-              <NavPending />
             </Link>
           </h2>
           {excerpt && <p className="mt-1.5 line-clamp-2 max-w-[68ch] text-muted-foreground">{excerpt}</p>}
@@ -200,6 +201,7 @@ function PostCard({
         </div>
       </div>
     </article>
+    </AutoHeight>
   )
 }
 

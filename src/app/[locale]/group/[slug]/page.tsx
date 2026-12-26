@@ -9,12 +9,17 @@ import { Lock, Plus, Settings, Search, ChevronLeft, ChevronRight } from 'lucide-
 import PostCard from '@/components/PostCard'
 import EventCard from '@/components/EventCard'
 import EventForm from '@/components/EventForm'
+import { FadeImage } from '@/components/motion/FadeImage'
+import { ListMotion } from '@/components/motion/ListMotion'
+import { Pending } from '@/components/motion/Pending'
+import { Presence } from '@/components/motion/Presence'
+import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
+import { SwapMotion } from '@/components/motion/SwapMotion'
 import SortTabs from '@/components/SortTabs'
 import { ChannelIcon, UserAvatar } from '@/components/ui/Avatar'
 import { channelColor } from '@/lib/channel-color'
 import { confirmAction, requireAuth, toast } from '@/lib/feedback'
 import { plural } from '@/lib/format'
-import Image from 'next/image'
 import type { Tables } from '@/types/database'
 import type { User } from '@supabase/supabase-js'
 import { getEventStatus } from '@/lib/events'
@@ -64,6 +69,10 @@ export default function GroupPage() {
   const [posts, setPosts] = useState<PostWithCount[]>([])
   const [hasMorePosts, setHasMorePosts] = useState(false)
   const [loadingPosts, setLoadingPosts] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  // El orden de los posts que ya se ven; `sortBy` es el que se pidió.
+  const [shownSort, setShownSort] = useState<'popular' | 'recent'>('recent')
+  const [changingMembership, setChangingMembership] = useState(false)
   const postsRequestRef = useRef(0)
   const [members, setMembers] = useState<GroupMember[]>([])
   const [memberTotal, setMemberTotal] = useState(0)
@@ -140,6 +149,7 @@ export default function GroupPage() {
 
     if (error) {
       console.error('Error fetching posts:', error)
+      return null
     }
 
     return (data || []).map(post => ({
@@ -219,10 +229,12 @@ export default function GroupPage() {
         userIsAdmin ||
         (currentUser !== null && groupData.created_by === currentUser.id)
 
-      const [initialPosts, initialEvents] = canView
+      const [loadedPosts, initialEvents] = canView
         ? await Promise.all([fetchPosts(groupData.id, 'recent'), fetchEvents(groupData.id)])
         : [[], []]
       if (cancelled) return
+      const initialPosts = loadedPosts ?? []
+      if (!loadedPosts) toast.error('No se pudieron cargar los posts')
 
       const nextTagStyles: Record<string, { name: string; color: string }> = {}
       for (const tag of (tagRows || []) as GroupTagRow[]) {
@@ -236,9 +248,11 @@ export default function GroupPage() {
       setUserRole(membership?.role ?? null)
       setTagStylesByKey(nextTagStyles)
       setSortBy('recent')
+      setShownSort('recent')
       setPosts(initialPosts)
       setHasMorePosts(initialPosts.length === POSTS_PER_PAGE)
       setLoadingPosts(false)
+      setLoadingMore(false)
       setMemberSearch('')
       setMemberPage(1)
       setEvents(initialEvents)
@@ -307,18 +321,31 @@ export default function GroupPage() {
     // Descarta la respuesta si mientras tanto se pidió otro orden
     if (requestId !== postsRequestRef.current) return
 
+    setLoadingPosts(false)
+    setLoadingMore(false)
+    if (!nextPosts) {
+      setSortBy(shownSort)
+      toast.error('No se pudieron cargar los posts')
+      return
+    }
+    setShownSort(nextSort)
     setPosts(nextPosts)
     setHasMorePosts(nextPosts.length === POSTS_PER_PAGE)
-    setLoadingPosts(false)
   }
 
   const handleLoadMorePosts = async () => {
     if (!group) return
 
     const requestId = ++postsRequestRef.current
-    setLoadingPosts(true)
+    setLoadingMore(true)
     const nextPosts = await fetchPosts(group.id, sortBy, posts.length)
     if (requestId !== postsRequestRef.current) return
+
+    setLoadingMore(false)
+    if (!nextPosts) {
+      toast.error('No se pudieron cargar más posts')
+      return
+    }
 
     // Un post nuevo desplaza las páginas y puede repetir el último ya cargado
     setPosts(prev => {
@@ -326,7 +353,6 @@ export default function GroupPage() {
       return [...prev, ...nextPosts.filter(post => !loadedIds.has(post.id))]
     })
     setHasMorePosts(nextPosts.length === POSTS_PER_PAGE)
-    setLoadingPosts(false)
   }
 
   const handleJoinGroup = async () => {
@@ -338,9 +364,11 @@ export default function GroupPage() {
 
     if (!group) return
 
+    setChangingMembership(true)
     const { error } = await supabase
       .from('group_members')
       .insert({ group_id: group.id, user_id: user.id })
+    setChangingMembership(false)
 
     if (error) {
       console.error('Error joining channel:', error)
@@ -358,11 +386,13 @@ export default function GroupPage() {
     // A un canal privado no se puede volver sin que alguien te agregue
     if (!group.is_public && !(await confirmAction(`¿Salir de ${group.name}? Para volver tendrán que agregarte.`, 'Salir'))) return
 
+    setChangingMembership(true)
     const { error } = await supabase
       .from('group_members')
       .delete()
       .eq('group_id', group.id)
       .eq('user_id', user.id)
+    setChangingMembership(false)
 
     if (error) {
       console.error('Error leaving channel:', error)
@@ -386,14 +416,23 @@ export default function GroupPage() {
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6" aria-busy="true">
+      // Mismas medidas que la página, para que al llegar nada cambie de sitio.
+      <main className="mx-auto max-w-4xl px-4 pb-32 pt-4 sm:px-6 sm:pb-16 sm:pt-8" aria-busy="true">
         <div className="skeleton h-36 rounded-2xl sm:h-48" />
-        <div className="skeleton mt-6 h-8 w-56" />
-        <div className="skeleton mt-3 h-5 w-80 max-w-full" />
-        <div className="mt-10 space-y-4">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="skeleton h-28" />
-          ))}
+        <div className="px-1 sm:px-6">
+          <div className="skeleton relative -mt-11 h-[88px] w-[88px] rounded-[25px] ring-4 ring-background" />
+          <div className="skeleton mt-4 h-8 w-56" />
+          <div className="skeleton mt-3 h-5 w-80 max-w-full" />
+          <div className="skeleton mt-3 h-4 w-36" />
+        </div>
+        <div className="mt-6 h-[46px] border-b border-border" />
+        <div className="pt-6 sm:px-6">
+          <div className="skeleton h-11 w-[232px]" />
+          <div className="mt-6 space-y-6">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="skeleton h-32" />
+            ))}
+          </div>
         </div>
       </main>
     )
@@ -443,14 +482,14 @@ export default function GroupPage() {
   )
 
   return (
-    <main className="mx-auto max-w-4xl px-4 pb-32 pt-4 sm:px-6 sm:pb-16 sm:pt-8">
+    <main className="fade-in mx-auto max-w-4xl px-4 pb-32 pt-4 sm:px-6 sm:pb-16 sm:pt-8">
       <header>
         <div
           className="relative h-36 overflow-hidden rounded-2xl sm:h-48"
           style={{ backgroundColor: channelColor(group) }}
         >
           {group.banner_url && (
-            <Image src={group.banner_url} alt="" fill sizes="(min-width: 896px) 896px, 100vw" className="object-cover" priority />
+            <FadeImage src={group.banner_url} alt="" fill sizes="(min-width: 896px) 896px, 100vw" className="object-cover" priority />
           )}
         </div>
 
@@ -464,14 +503,17 @@ export default function GroupPage() {
                   Administrar
                 </Link>
               )}
-              {isMember && !group.is_default && !isGroupCreator && (
-                <button onClick={handleLeaveGroup} className="btn btn-outline">
-                  Salir
-                </button>
-              )}
-              {canJoin && (
-                <button onClick={handleJoinGroup} className="btn btn-primary">
-                  Unirse
+              {((isMember && !group.is_default && !isGroupCreator) || canJoin) && (
+                <button
+                  onClick={isMember ? handleLeaveGroup : handleJoinGroup}
+                  disabled={changingMembership}
+                  className={`btn ${isMember ? 'btn-outline' : 'btn-primary'}`}
+                >
+                  <Pending on={changingMembership}>
+                    <SwapMotion as="span" id={isMember ? 'salir' : 'unirse'} className="inline-block">
+                      {isMember ? 'Salir' : 'Unirse'}
+                    </SwapMotion>
+                  </Pending>
                 </button>
               )}
             </div>
@@ -488,16 +530,17 @@ export default function GroupPage() {
         </div>
       </header>
 
-      <div role="tablist" aria-label="Secciones del canal" className="mt-6 flex gap-6 border-b border-border sm:px-6">
+      <div role="tablist" aria-label="Secciones del canal" className="relative mt-6 flex gap-6 border-b border-border sm:px-6">
+        <SlidingIndicator className="border-b-2 border-primary" />
         {tabs.map((tab) => (
           <button
             key={tab.id}
             role="tab"
             aria-selected={activeTab === tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`-mb-px border-b-2 py-3 text-sm font-semibold transition-colors ${
+            className={`-mb-px border-b-2 py-3 text-sm font-semibold transition-[color,opacity] active:opacity-70 ${
               activeTab === tab.id
-                ? 'border-primary text-foreground'
+                ? 'indicated border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
@@ -506,21 +549,24 @@ export default function GroupPage() {
         ))}
       </div>
 
-      <div className="pt-6 sm:px-6">
+      <SwapMotion id={activeTab} className="min-h-[60vh] pt-6 sm:px-6">
         {activeTab === 'posts' && (!canViewContent ? privateNotice : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <SortTabs sort={sortBy} onChange={handleSortChange} />
-              {isMember && (
-                <Link href={`/submit?channel=${group.id}`} className="btn btn-primary">
-                  <Plus className="h-4 w-4" />
-                  Publicar aquí
-                </Link>
-              )}
+              <Presence>
+                {isMember && (
+                  <Link href={`/submit?channel=${group.id}`} className="fade-in btn btn-primary">
+                    <Plus className="h-4 w-4" />
+                    Publicar aquí
+                  </Link>
+                )}
+              </Presence>
             </div>
 
             {posts.length > 0 ? (
               <div className={`transition-opacity duration-200 ${loadingPosts ? 'opacity-50' : ''}`}>
+                <SwapMotion id={shownSort}>
                 {posts.map((post) => (
                   <PostCard
                     key={post.id}
@@ -533,9 +579,10 @@ export default function GroupPage() {
                     votesReady={loadedVotes?.posts === posts}
                   />
                 ))}
+                </SwapMotion>
                 {hasMorePosts && (
-                  <button onClick={handleLoadMorePosts} disabled={loadingPosts} className="btn btn-outline mt-6">
-                    {loadingPosts ? 'Cargando' : 'Cargar más posts'}
+                  <button onClick={handleLoadMorePosts} disabled={loadingPosts || loadingMore} className="btn btn-outline mt-6">
+                    <Pending on={loadingMore}>Cargar más posts</Pending>
                   </button>
                 )}
               </div>
@@ -564,6 +611,7 @@ export default function GroupPage() {
                 placeholder="Buscar por nombre de usuario"
                 value={memberSearch}
                 onChange={(e) => {
+                  setLoadingMembers(true)
                   setMemberSearch(e.target.value)
                   setMemberPage(1)
                 }}
@@ -572,7 +620,13 @@ export default function GroupPage() {
             </div>
 
             {members.length > 0 ? (
-              <ul className={`mt-4 grid gap-x-8 transition-opacity sm:grid-cols-2 ${loadingMembers ? 'opacity-50' : ''}`}>
+              <ListMotion
+                as="ul"
+                className={`mt-4 grid content-start gap-x-8 transition-opacity duration-200 sm:grid-cols-2 ${loadingMembers ? 'opacity-50' : ''} ${
+                  // Con varias páginas, la última no encoge la lista ni mueve los botones.
+                  memberPages > 1 ? 'min-h-[732px] sm:min-h-[366px]' : ''
+                }`}
+              >
                 {members.map((member) => (
                   <li key={member.id} className="border-b border-border">
                     <Link
@@ -591,14 +645,22 @@ export default function GroupPage() {
                     </Link>
                   </li>
                 ))}
-              </ul>
+              </ListMotion>
+            ) : loadingMembers ? (
+              <div role="status" className="mt-4 grid gap-x-8 sm:grid-cols-2">
+                <span className="sr-only">Cargando miembros</span>
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} aria-hidden className="flex items-center gap-3 border-b border-border py-3">
+                    <span className="skeleton h-9 w-9 rounded-full" />
+                    <span className="skeleton h-4 w-32" />
+                  </div>
+                ))}
+              </div>
             ) : (
-              <p className="py-12 text-muted-foreground">
-                {loadingMembers
-                  ? 'Cargando miembros'
-                  : memberSearch
-                    ? `Nadie en este canal coincide con «${memberSearch}».`
-                    : 'Este canal todavía no tiene miembros.'}
+              <p className="fade-in py-12 text-muted-foreground">
+                {memberSearch
+                  ? `Nadie en este canal coincide con «${memberSearch}».`
+                  : 'Este canal todavía no tiene miembros.'}
               </p>
             )}
 
@@ -641,20 +703,23 @@ export default function GroupPage() {
                 <option value="past">Pasados</option>
                 <option value="all">Todos</option>
               </select>
-              {isMember && (
-                <button onClick={() => setShowEventForm(true)} className="btn btn-primary">
-                  <Plus className="h-4 w-4" />
-                  Crear evento
-                </button>
-              )}
+              <Presence>
+                {isMember && (
+                  <button onClick={() => setShowEventForm(true)} className="fade-in btn btn-primary">
+                    <Plus className="h-4 w-4" />
+                    Crear evento
+                  </button>
+                )}
+              </Presence>
             </div>
 
+            <SwapMotion id={eventFilter}>
             {filteredEvents.length > 0 ? (
-              <div className="mt-2">
+              <ListMotion key={eventFilter} grow className="mt-2">
                 {filteredEvents.map((event) => (
                   <EventCard key={event.id} event={event} />
                 ))}
-              </div>
+              </ListMotion>
             ) : (
               <p className="py-12 text-muted-foreground">
                 {eventFilter === 'upcoming'
@@ -664,10 +729,11 @@ export default function GroupPage() {
                     : 'Este canal todavía no tiene eventos.'}
               </p>
             )}
+            </SwapMotion>
           </div>
         ))}
 
-        {showEventForm && user && (
+        <Presence>{showEventForm && user && (
           <EventForm
             groupId={group.id}
             groupSlug={slug}
@@ -675,8 +741,8 @@ export default function GroupPage() {
             onClose={() => setShowEventForm(false)}
             onSuccess={refreshEvents}
           />
-        )}
-      </div>
+        )}</Presence>
+      </SwapMotion>
     </main>
   )
 }

@@ -1,5 +1,7 @@
+'use client'
+
+import { usePressed } from '@/hooks/usePressed'
 import { Link } from '@/i18n/navigation'
-import { NavPending } from './ui/NavPending'
 import type { FeedSort } from '@/lib/public-data'
 
 const OPTIONS: { value: FeedSort; label: string }[] = [
@@ -15,8 +17,9 @@ interface SortTabsProps {
 }
 
 export default function SortTabs({ sort, hrefFor, onChange }: SortTabsProps) {
+  const [current, press] = usePressed(sort)
   const tabClass = (active: boolean) =>
-    `relative z-10 flex h-9 w-28 items-center justify-center text-sm font-semibold transition-colors ${
+    `relative z-10 flex h-9 w-28 items-center justify-center text-sm font-semibold transition active:scale-95 ${
       active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
     }`
 
@@ -27,7 +30,7 @@ export default function SortTabs({ sort, hrefFor, onChange }: SortTabsProps) {
         aria-hidden
         className="absolute bottom-1 left-1 top-1 w-28 rounded-md bg-card shadow-sm transition-transform duration-300"
         style={{
-          transform: sort === 'popular' ? 'translateX(100%)' : 'none',
+          transform: current === 'popular' ? 'translateX(100%)' : 'none',
           transitionTimingFunction: 'var(--ease-out)',
         }}
       />
@@ -37,19 +40,19 @@ export default function SortTabs({ sort, hrefFor, onChange }: SortTabsProps) {
             key={value}
             href={hrefFor(value)}
             scroll={false}
-            aria-current={sort === value ? 'true' : undefined}
-            className={tabClass(sort === value)}
+            onClick={(event) => press(event, value)}
+            aria-current={current === value ? 'true' : undefined}
+            className={tabClass(current === value)}
           >
             {label}
-            <NavPending />
           </Link>
         ) : (
           <button
             key={value}
             type="button"
             onClick={() => onChange?.(value)}
-            aria-pressed={sort === value}
-            className={tabClass(sort === value)}
+            aria-pressed={current === value}
+            className={tabClass(current === value)}
           >
             {label}
           </button>

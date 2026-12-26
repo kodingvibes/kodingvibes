@@ -1,6 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { Presence } from '@/components/motion/Presence'
+import { IconSwap } from '@/components/motion/IconSwap'
+import { startNavigation } from '@/lib/motion'
+import { useRef, useState } from 'react'
 import { Check, MoreVertical, Pencil, Trash2, Link as LinkIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
@@ -31,6 +34,7 @@ export default function PostActions({
   onDelete
 }: PostActionsProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [copied, setCopied] = useState(false)
   const router = useRouter()
@@ -62,6 +66,9 @@ export default function PostActions({
   }
 
   const handleDelete = async () => {
+    // El menú desaparece: al cerrar el diálogo, el foco vuelve a su botón.
+    triggerRef.current?.focus()
+    setIsMenuOpen(false)
     if (!(await confirmAction('¿Eliminar este post? Dejará de verse para todos.'))) {
       return
     }
@@ -91,10 +98,12 @@ export default function PostActions({
         toast.error('No tienes permisos para eliminar este post')
       } else {
         await refreshPublicList('posts')
-        setIsMenuOpen(false)
         toast.success('Post eliminado')
         if (onDelete) onDelete()
-        else router.push('/')
+        else {
+          startNavigation()
+          router.push('/')
+        }
       }
     } catch (err) {
       console.error('Unexpected error:', err)
@@ -144,21 +153,26 @@ export default function PostActions({
   return (
     <div className="flex items-center">
       <button onClick={handleShare} className="icon-btn h-9 w-9" aria-label="Copiar enlace del post" title="Copiar enlace">
-        {copied ? <Check className="vote-pop h-4 w-4 text-success" /> : <LinkIcon className="h-4 w-4" />}
+        <IconSwap on={copied} off={<LinkIcon className="h-4 w-4" />}>
+          <Check className="h-4 w-4 text-success" />
+        </IconSwap>
       </button>
 
+      {/* A la izquierda: aparece al conocerse la sesión y no desplaza el de copiar. */}
       {hasMenuActions && (
-        <div className="relative">
+        <div className="fade-in relative -order-1">
           <button
+            ref={triggerRef}
             onClick={() => setIsMenuOpen(!isMenuOpen)}
             className="icon-btn h-9 w-9"
             aria-label="Opciones del post"
+            disabled={isDeleting}
             aria-expanded={isMenuOpen}
           >
             <MoreVertical className="h-4 w-4" />
           </button>
 
-          {isMenuOpen && (
+          <Presence>{isMenuOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} aria-hidden />
               <div className="menu absolute right-0 z-50 mt-1 w-56">
@@ -181,7 +195,7 @@ export default function PostActions({
                 </button>
               </div>
             </>
-          )}
+          )}</Presence>
         </div>
       )}
     </div>

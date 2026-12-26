@@ -1,10 +1,14 @@
 'use client'
 
+import { Presence } from '@/components/motion/Presence'
 import { createClient } from '@/lib/supabase/client'
 import { User } from '@supabase/supabase-js'
 import { Link, usePathname, useRouter } from '@/i18n/navigation'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { Plus, Sun, Moon, LogOut, Settings, Hash, Crown, Menu, X, FileText, MessageCircle, User as UserIcon } from 'lucide-react'
+import { Pending } from '@/components/motion/Pending'
+import { toast } from '@/lib/feedback'
+import { lockScroll } from '@/lib/scroll-lock'
 import { useTheme } from '@/providers/theme-provider'
 import { LogoFull } from '@/components/icons/Logo'
 import { NotificationBell } from '@/components/NotificationBell'
@@ -53,6 +57,8 @@ export default function Header() {
   const [loading, setLoading] = useState(true)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const [loggingIn, setLoggingIn] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
   const [isAdmin, setIsAdmin] = useState(false)
   const [mounted, setMounted] = useState(false)
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null)
@@ -197,34 +203,63 @@ export default function Header() {
     localStorage.removeItem('late_redirect')
     const redirectTo = `${baseUrl}/auth/callback?next=${encodeURIComponent(next)}`
     
-    setShowAuthModal(false)
-    
-    await supabase.auth.signInWithOAuth({
+    // El diálogo sigue abierto, en espera, hasta que el navegador sale a Google.
+    setLoggingIn(true)
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo,
       },
     })
+    if (error) {
+      setLoggingIn(false)
+      toast.error('No se pudo abrir el acceso con Google')
+    }
   }
 
   // Show auth modal when user lands here with ?auth_required=1
   // and isn't already logged in
   useEffect(() => {
-    if (!mounted) return
+    // Hasta saber si hay sesión no se abre, o parpadearía a quien ya entró.
+    if (!mounted || loading) return
     if (authRequired && !user) {
       setShowAuthModal(true)
     } else {
       setShowAuthModal(false)
     }
-  }, [authRequired, user, mounted])
+  }, [authRequired, user, mounted, loading])
+
+  // Al volver atrás desde Google la página puede seguir viva.
+  useEffect(() => {
+    const reset = () => setLoggingIn(false)
+    window.addEventListener('pageshow', reset)
+    return () => window.removeEventListener('pageshow', reset)
+  }, [])
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return
+    mobileMenuRef.current?.querySelector('button')?.focus()
+    const unlock = lockScroll()
+    // Al girar la pantalla el panel puede dejar de mostrarse estando abierto.
+    const handleResize = () => {
+      if (window.innerWidth >= 768) setIsMobileMenuOpen(false)
+    }
+    window.addEventListener('resize', handleResize)
+    return () => {
+      window.removeEventListener('resize', handleResize)
+      unlock()
+    }
+  }, [isMobileMenuOpen])
 
   const handleLogout = async () => {
+    setLoggingOut(true)
     // Needs the session, so it runs before signOut(). Never block the logout.
     await Promise.race([
       unsubscribeFromPushNotifications().catch(() => {}),
       new Promise((resolve) => setTimeout(resolve, 2000)),
     ])
     await supabase.auth.signOut()
+    setLoggingOut(false)
     setIsMenuOpen(false)
     setIsMobileMenuOpen(false)
     // Clear late.kodingvibes.com IRC session by hitting its URL with a
@@ -284,8 +319,8 @@ export default function Header() {
           {t('adminRequests')}
         </Link>
       )}
-      <button onClick={handleLogout} className="menu-item">
-        <LogOut className="h-4 w-4" />
+      <button onClick={handleLogout} disabled={loggingOut} className="menu-item">
+        {loggingOut ? <span aria-hidden className="spinner" /> : <LogOut className="h-4 w-4" />}
         {t('logout')}
       </button>
     </>
@@ -304,42 +339,33 @@ export default function Header() {
             <Menu className="h-5 w-5" />
           </button>
 
-          <Link href="/" className="rounded-lg">
+          <Link href="/" className="rounded-lg transition-opacity active:opacity-70">
             <LogoFull className="text-foreground" size={28} />
           </Link>
 
           <nav className="ml-6 hidden md:block">
             <Link
               href="/channels"
-              className="rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95"
             >
               {t('groups')}
             </Link>
           </nav>
 
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
-            <button
-              onClick={toggleTheme}
-              className="icon-btn"
-              aria-label={theme === 'dark' ? t('toggleLight') : t('toggleDark')}
-              suppressHydrationWarning
-            >
-              {mounted && (theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />)}
-            </button>
-
-            {user && <NotificationBell />}
+            {user && <div className="fade-in"><NotificationBell /></div>}
 
             {user && (
-              <Link href="/submit" className="btn btn-primary hidden sm:inline-flex">
+              <Link href="/submit" className="fade-in btn btn-primary hidden sm:inline-flex">
                 <Plus className="h-4 w-4" />
                 {t('submit')}
               </Link>
             )}
 
             {loading ? (
-              <div className="skeleton h-9 w-9" />
+              <div className="skeleton h-10 w-10" />
             ) : user ? (
-              <div className="relative hidden md:block" ref={userMenuRef}>
+              <div className="fade-in relative hidden md:block" ref={userMenuRef}>
                 <button
                   onClick={() => setIsMenuOpen(!isMenuOpen)}
                   aria-label={t('profile')}
@@ -348,29 +374,46 @@ export default function Header() {
                 >
                   <UserAvatar name={user.email ?? 'U'} src={profileAvatarUrl} size={32} />
                 </button>
-                {isMenuOpen && (
+                <Presence>{isMenuOpen && (
                   <div className="menu absolute right-0 mt-2 max-h-[80vh] w-64 overflow-y-auto">{accountMenu}</div>
-                )}
+                )}</Presence>
               </div>
             ) : (
-              <button onClick={handleLogin} aria-label={t('login')} className="btn btn-primary px-3 sm:px-4">
-                <UserIcon className="h-4 w-4 sm:hidden" aria-hidden />
-                <span className="hidden sm:inline">{t('login')}</span>
+              <button onClick={handleLogin} aria-label={t('login')} disabled={loggingIn} className="fade-in btn btn-primary px-3 sm:px-4">
+                <Pending on={loggingIn}>
+                  <UserIcon className="h-4 w-4 sm:hidden" aria-hidden />
+                  <span className="hidden sm:inline">{t('login')}</span>
+                </Pending>
               </button>
             )}
+
+            {/* El último: lo que llega con la sesión entra a su izquierda y no lo mueve. */}
+            <button
+              onClick={(event) => toggleTheme(event.currentTarget)}
+              className="icon-btn"
+              aria-label={mounted && theme === 'dark' ? t('toggleLight') : t('toggleDark')}
+            >
+              <span aria-hidden className="theme-icon">
+                <Moon className="h-5 w-5" />
+                <Sun className="h-5 w-5" />
+              </span>
+            </button>
           </div>
         </div>
       </header>
 
-      {isMobileMenuOpen && (
+      <Presence>{isMobileMenuOpen && (
         <div className="fade-in fixed inset-0 z-[100] bg-black/50 md:hidden" onClick={closeMenus} aria-hidden />
-      )}
+      )}</Presence>
 
       {/* `invisible` saca del orden de tabulación los enlaces del panel cerrado. */}
       <div
         ref={mobileMenuRef}
-        className={`fixed left-0 top-0 z-[101] flex h-full w-72 flex-col bg-card transition-[transform,visibility] duration-300 md:hidden ${
-          isMobileMenuOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'
+        className={`fixed left-0 top-0 z-[101] flex h-full w-72 flex-col bg-card duration-300 md:hidden ${
+          // Al abrir, visible desde el principio: si no, el botón no admite el foco.
+          isMobileMenuOpen
+            ? 'visible translate-x-0 transition-transform'
+            : 'invisible -translate-x-full transition-[transform,visibility]'
         }`}
         style={{ transitionTimingFunction: 'var(--ease-out)' }}
       >
@@ -380,7 +423,7 @@ export default function Header() {
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-3 [&_.menu-item]:py-3 [&_.menu-item]:text-base">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-3 [&_.menu-item]:py-3 [&_.menu-item]:text-base">
           <Link href="/channels" onClick={closeMenus} className="menu-item mb-1.5">
             <Hash className="h-4 w-4" />
             {t('groups')}
@@ -391,17 +434,17 @@ export default function Header() {
 
       {/* Solo donde se lee: en los formularios taparía campos, y cada canal ya
           tiene su propio botón, que publica en él. */}
-      {user && READING_PAGES.test(pathname) && (
+      <Presence>{user && READING_PAGES.test(pathname) && (
         <Link
           href="/submit"
-          className="btn btn-primary fixed bottom-5 right-5 z-40 h-14 w-14 rounded-2xl p-0 shadow-xl sm:hidden"
+          className="fade-in btn btn-primary fixed bottom-5 right-5 z-40 h-14 w-14 rounded-2xl p-0 shadow-xl sm:hidden"
           aria-label={t('createPost')}
         >
           <Plus className="h-7 w-7" />
         </Link>
-      )}
+      )}</Presence>
 
-      {showAuthModal && (
+      <Presence>{showAuthModal && (
         <Dialog
           title={authForChat ? 'Inicia sesión para chatear' : 'Inicia sesión para continuar'}
           onClose={() => setShowAuthModal(false)}
@@ -413,12 +456,12 @@ export default function Header() {
             <button onClick={() => setShowAuthModal(false)} className="btn btn-outline">
               Cancelar
             </button>
-            <button onClick={handleLogin} className="btn btn-primary">
-              Iniciar sesión
+            <button onClick={handleLogin} disabled={loggingIn} className="btn btn-primary">
+              <Pending on={loggingIn}>Iniciar sesión</Pending>
             </button>
           </div>
         </Dialog>
-      )}
+      )}</Presence>
     </>
   )
 }

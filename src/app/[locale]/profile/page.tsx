@@ -6,10 +6,18 @@ import { ChannelIcon } from '@/components/ui/Avatar'
 import { plural } from '@/lib/format'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { Link, useRouter } from '@/i18n/navigation'
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import { User, Save, ArrowLeft, AtSign, AlertCircle, Users, Settings, KeyRound, Copy, Bot, Power, Check, Trash2, Upload, X, Bell, BellOff } from 'lucide-react'
 import Image from 'next/image'
-import { LoadingSpinner } from '@/components/ui/Loading'
+import { AutoHeight } from '@/components/motion/AutoHeight'
+import { IconSwap } from '@/components/motion/IconSwap'
+import { ListMotion } from '@/components/motion/ListMotion'
+import { Pending } from '@/components/motion/Pending'
+import { Collapse, Presence } from '@/components/motion/Presence'
+import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
+import { SwapMotion } from '@/components/motion/SwapMotion'
+import { toast } from '@/lib/feedback'
+import { startNavigation } from '@/lib/motion'
 import { validateFile } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
 import { escapeLikePattern, getPublicProfileHref } from '@/lib/profile'
@@ -295,6 +303,162 @@ const BOT_ENDPOINT_DOCS: BotEndpointDoc[] = [
   },
 ]
 
+const PHOTO_FADE_MS = 200
+
+interface PhotoProps {
+  src: string | null
+  alt: string
+  /** Lo que se ve debajo cuando no hay imagen. */
+  children: React.ReactNode
+}
+
+/**
+ * Imagen que funde al cambiar o quitarse. La anterior sigue debajo hasta que
+ * carga la nueva: al guardar, la vista previa pasa a ser una URL remota y si no
+ * se vería el hueco vacío. El contenedor debe ser `relative`.
+ */
+function Photo({ src, alt, children }: PhotoProps) {
+  const [current, setCurrent] = useState(src)
+  const [previous, setPrevious] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<string[]>([])
+
+  if (src !== current) {
+    setPrevious(current)
+    setCurrent(src)
+  }
+
+  const settled = !src || loaded.includes(src)
+
+  useEffect(() => {
+    if (!previous || !settled) return
+    const timer = setTimeout(() => {
+      setPrevious(null)
+      setLoaded((prev) => prev.filter((item) => item === src))
+    }, PHOTO_FADE_MS)
+    return () => clearTimeout(timer)
+  }, [previous, settled, src])
+
+  const markLoaded = (item: string) => setLoaded((prev) => (prev.includes(item) ? prev : [...prev, item]))
+  const layers = [previous, src].filter((item): item is string => Boolean(item))
+
+  return (
+    <>
+      {/* Se oculta bajo la imagen cargada: puede tener transparencia. */}
+      <div
+        className={`flex h-full w-full items-center justify-center transition-opacity duration-200 ease-out ${
+          src && settled ? 'opacity-0' : ''
+        }`}
+      >
+        {children}
+      </div>
+      {layers.map((item) => (
+        <Image
+          key={item}
+          src={item}
+          alt={item === src ? alt : ''}
+          fill
+          onLoad={() => markLoaded(item)}
+          onError={() => markLoaded(item)}
+          className={`object-cover transition-opacity duration-200 ease-out ${
+            src && loaded.includes(item) ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      ))}
+    </>
+  )
+}
+
+/** Dos textos en el mismo hueco: el ancho no cambia al pasar de uno a otro. */
+function SwapLabel({ on, off, children }: { on: boolean; off: string; children: string }) {
+  const layer = 'col-start-1 row-start-1 transition-opacity duration-150 ease-out'
+  return (
+    <span className="inline-grid justify-items-center">
+      <span aria-hidden={on} className={`${layer} ${on ? 'opacity-0' : ''}`}>{off}</span>
+      <span aria-hidden={!on} className={`${layer} ${on ? '' : 'opacity-0'}`}>{children}</span>
+    </span>
+  )
+}
+
+/** `onCopy` resuelve a true si se ha copiado. */
+function CopyButton({ label, onCopy }: { label: string; onCopy: () => Promise<boolean> }) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>()
+
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const handleClick = async () => {
+    if (!(await onCopy())) return
+    setCopied(true)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setCopied(false), 2500)
+  }
+
+  return (
+    <button type="button" onClick={handleClick} className="btn btn-outline">
+      <IconSwap on={copied} off={<Copy className="h-4 w-4" />}>
+        <Check className="h-4 w-4" />
+      </IconSwap>
+      <SwapLabel on={copied} off={label}>Copiado</SwapLabel>
+    </button>
+  )
+}
+
+/** Mismas medidas que la página cargada, para que no salte al sustituirlo. */
+function ProfileSkeleton() {
+  return (
+    <main className="min-h-screen bg-background" aria-busy="true">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="skeleton h-6 w-36 mb-6" />
+        <div className="flex items-center gap-3 mb-6">
+          <div className="skeleton h-12 w-12 !rounded-full" />
+          <div className="h-[76px]">
+            <div className="skeleton h-7 w-32 mt-0.5" />
+            <div className="skeleton h-4 w-44 mt-2" />
+            <div className="skeleton h-3 w-28 mt-2" />
+          </div>
+        </div>
+        <div className="skeleton h-[58px] !rounded-xl mb-6" />
+        <div className="bg-card border border-border rounded-xl p-6 space-y-6">
+          <div>
+            <div className="skeleton h-5 w-16 mb-2" />
+            <div className="flex items-center gap-4">
+              <div className="skeleton h-16 w-16 !rounded-full" />
+              <div className="skeleton h-[38px] w-36" />
+            </div>
+            <div className="skeleton h-8 sm:h-4 w-full mt-2" />
+          </div>
+          <div>
+            <div className="skeleton h-5 w-32 mb-2" />
+            <div className="skeleton h-32 !rounded-xl" />
+            <div className="skeleton h-[38px] w-40 mt-3" />
+            <div className="skeleton h-8 sm:h-4 w-full mt-2" />
+          </div>
+          <div>
+            <div className="skeleton h-5 w-48 mb-2" />
+            <div className="skeleton h-[46px]" />
+            <div className="skeleton h-4 w-3/4 mt-1" />
+          </div>
+          <div>
+            <div className="skeleton h-5 w-36 mb-2" />
+            <div className="skeleton h-[46px]" />
+          </div>
+          <div className="border-t border-border pt-5 flex items-start gap-3">
+            <div className="flex-1">
+              <div className="skeleton h-5 w-44" />
+              <div className="skeleton h-8 mt-1" />
+            </div>
+            <div className="skeleton h-6 w-11 !rounded-full" />
+          </div>
+          <div className="flex justify-end gap-3 pt-4 border-t border-border">
+            <div className="skeleton h-[38px] w-24" />
+            <div className="skeleton h-[38px] w-44" />
+          </div>
+        </div>
+      </div>
+    </main>
+  )
+}
+
 export default function ProfilePage() {
   const [username, setUsername] = useState('')
   const [savedUsername, setSavedUsername] = useState<string | null>(null)
@@ -312,7 +476,6 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [myGroups, setMyGroups] = useState<Group[]>([])
@@ -325,7 +488,6 @@ export default function ProfilePage() {
   const [apiKeysError, setApiKeysError] = useState<string | null>(null)
   const [botGroupRoles, setBotGroupRoles] = useState<BotGroupRole[]>([])
   const [assigningGroupRole, setAssigningGroupRole] = useState<string | null>(null)
-  const [docsCopied, setDocsCopied] = useState(false)
   const [activeTab, setActiveTab] = useState<'profile' | 'bots'>('profile')
   const router = useRouter()
   const supabase = createClient()
@@ -343,7 +505,7 @@ export default function ProfilePage() {
       .upload(filePath, file, { contentType: file.type || 'image/webp', upsert: true })
 
     if (uploadError) {
-      setError('No se pudo subir la imagen de avatar')
+      toast.error('No se pudo subir la imagen de avatar')
       return null
     }
 
@@ -366,7 +528,7 @@ export default function ProfilePage() {
       .upload(filePath, file, { contentType: file.type || 'image/webp', upsert: true })
 
     if (uploadError) {
-      setError('No se pudo subir la imagen de banner')
+      toast.error('No se pudo subir la imagen de banner')
       return null
     }
 
@@ -417,6 +579,7 @@ export default function ProfilePage() {
         const { data: { user } } = await supabase.auth.getUser()
         
         if (!user) {
+          startNavigation()
           router.push('/')
           return
         }
@@ -484,17 +647,16 @@ export default function ProfilePage() {
 
   const handleCreateApiKey = async (e: React.FormEvent) => {
     e.preventDefault()
-    setApiKeysError(null)
     setNewApiKeyPlain(null)
 
     const trimmedBotName = botName.trim()
     if (trimmedBotName.length < 3 || trimmedBotName.length > 80) {
-      setApiKeysError('El nombre del bot debe tener entre 3 y 80 caracteres')
+      toast.error('El nombre del bot debe tener entre 3 y 80 caracteres')
       return
     }
 
     if (apiKeys.length > 0) {
-      setApiKeysError('Solo puedes tener 1 API key. Revoca y elimina la actual para crear otra.')
+      toast.error('Solo puedes tener 1 API key. Revoca y elimina la actual para crear otra.')
       return
     }
 
@@ -511,27 +673,26 @@ export default function ProfilePage() {
       const result = await response.json()
 
       if (!response.ok) {
-        setApiKeysError(result?.error || 'No se pudo crear la API key')
+        toast.error(result?.error || 'No se pudo crear la API key')
         return
       }
 
-      const createdPlain = result?.key?.plain || null
-      setNewApiKeyPlain(createdPlain)
-      setBotName('')
+      // Después de recargar, para que la key y la lista cambien a la vez.
       await loadApiKeys()
+      setNewApiKeyPlain(result?.key?.plain || null)
+      setBotName('')
       if (result?.key?.id) {
         await loadBotGroupRoles(result.key.id)
       }
     } catch (error) {
       console.error('Error creating api key:', error)
-      setApiKeysError('No se pudo crear la API key')
+      toast.error('No se pudo crear la API key')
     } finally {
       setCreatingApiKey(false)
     }
   }
 
   const handleToggleApiKey = async (id: string, nextState: boolean) => {
-    setApiKeysError(null)
     setUpdatingApiKeyId(id)
     try {
       const response = await fetch('/api/user/api-keys', {
@@ -545,26 +706,24 @@ export default function ProfilePage() {
       const result = await response.json()
 
       if (!response.ok) {
-        setApiKeysError(result?.error || 'No se pudo actualizar la API key')
+        toast.error(result?.error || 'No se pudo actualizar la API key')
         return
       }
 
       setApiKeys((prev) => prev.map((key) => (key.id === id ? result.key : key)))
     } catch (error) {
       console.error('Error updating api key:', error)
-      setApiKeysError('No se pudo actualizar la API key')
+      toast.error('No se pudo actualizar la API key')
     } finally {
       setUpdatingApiKeyId(null)
     }
   }
 
   const handleRequestDeleteApiKey = (key: UserApiKey) => {
-    setApiKeysError(null)
     setApiKeyPendingDelete(key)
   }
 
   const handleDeleteApiKey = async (id: string) => {
-    setApiKeysError(null)
     setUpdatingApiKeyId(id)
 
     try {
@@ -575,7 +734,7 @@ export default function ProfilePage() {
       const result = await response.json()
 
       if (!response.ok) {
-        setApiKeysError(result?.error || 'No se pudo eliminar la API key')
+        toast.error(result?.error || 'No se pudo eliminar la API key')
         return
       }
 
@@ -585,19 +744,22 @@ export default function ProfilePage() {
       setApiKeyPendingDelete(null)
     } catch (error) {
       console.error('Error deleting api key:', error)
-      setApiKeysError('No se pudo eliminar la API key')
+      toast.error('No se pudo eliminar la API key')
     } finally {
       setUpdatingApiKeyId(null)
     }
   }
 
   const copyApiKey = async () => {
-    if (!newApiKeyPlain) return
+    if (!newApiKeyPlain) return false
 
     try {
       await navigator.clipboard.writeText(newApiKeyPlain)
+      return true
     } catch (error) {
       console.error('Error copying api key:', error)
+      toast.error('No se pudo copiar. Selecciona el texto y cópialo a mano.')
+      return false
     }
   }
 
@@ -687,22 +849,34 @@ export default function ProfilePage() {
 
     try {
       await navigator.clipboard.writeText(docsText)
-      setDocsCopied(true)
-      setTimeout(() => setDocsCopied(false), 2500)
+      return true
     } catch (error) {
       console.error('Error copying bot docs:', error)
+      toast.error('No se pudo copiar la documentación')
+      return false
     }
   }
 
   const handleAssignBotRole = async (groupId: string, role: 'member' | 'moderator') => {
     const apiKeyId = apiKeys[0]?.id
     if (!apiKeyId) {
-      setApiKeysError('Necesitas generar una API key para configurar roles del bot')
+      toast.error('Necesitas generar una API key para configurar roles del bot')
       return
     }
 
+    if (assigningGroupRole === groupId) return
+
+    const previousRole = botGroupRoles.find((item) => item.group_id === groupId)
+    const putRole = (next: BotGroupRole | undefined) =>
+      setBotGroupRoles((prev) => {
+        if (!next) return prev.filter((item) => item.group_id !== groupId)
+        return prev.some((item) => item.group_id === groupId)
+          ? prev.map((item) => (item.group_id === groupId ? next : item))
+          : [next, ...prev]
+      })
+
+    putRole({ id: previousRole?.id ?? groupId, group_id: groupId, role })
     setAssigningGroupRole(groupId)
-    setApiKeysError(null)
     try {
       const response = await fetch('/api/user/api-keys/group-roles', {
         method: 'POST',
@@ -718,22 +892,18 @@ export default function ProfilePage() {
 
       const result = await response.json()
       if (!response.ok) {
-        setApiKeysError(result?.error || 'No se pudo asignar rol del bot en el grupo')
+        putRole(previousRole)
+        toast.error(result?.error || 'No se pudo asignar rol del bot en el grupo')
         return
       }
 
-      setBotGroupRoles((prev) => {
-        const exists = prev.find((item) => item.group_id === groupId)
-        if (exists) {
-          return prev.map((item) => (item.group_id === groupId ? result.role : item))
-        }
-        return [result.role, ...prev]
-      })
+      putRole(result.role)
     } catch (error) {
       console.error('Error assigning bot role:', error)
-      setApiKeysError('No se pudo asignar rol del bot en el grupo')
+      putRole(previousRole)
+      toast.error('No se pudo asignar rol del bot en el grupo')
     } finally {
-      setAssigningGroupRole(null)
+      setAssigningGroupRole((current) => (current === groupId ? null : current))
     }
   }
 
@@ -766,20 +936,18 @@ export default function ProfilePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSaving(true)
-    setError(null)
-    setSuccess(false)
 
     if (!userId) return
 
     // Validate username format
     if (username && !/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
-      setError('El username debe tener entre 3 y 20 caracteres, solo letras, números y guiones bajos')
+      toast.error('El username debe tener entre 3 y 20 caracteres, solo letras, números y guiones bajos')
       setSaving(false)
       return
     }
 
     if (!username && savedUsername) {
-      setError('No puedes dejar el username vacío')
+      toast.error('No puedes dejar el username vacío')
       setSaving(false)
       return
     }
@@ -796,7 +964,7 @@ export default function ProfilePage() {
 
       if (checkError) {
         console.error('Error checking username:', checkError)
-        setError('Error al verificar disponibilidad del username')
+        toast.error('Error al verificar disponibilidad del username')
         setSaving(false)
         return
       }
@@ -805,7 +973,7 @@ export default function ProfilePage() {
         // Cuentas antiguas que ya diferían solo en mayúsculas: conservan su
         // username para poder seguir editando el resto del perfil
         if (savedUsername?.toLowerCase() !== finalUsername) {
-          setError(`El username "${finalUsername}" ya está en uso. Por favor elige otro.`)
+          toast.error(`El username "${finalUsername}" ya está en uso. Por favor elige otro.`)
           setSaving(false)
           return
         }
@@ -850,9 +1018,9 @@ export default function ProfilePage() {
 
     if (updateError) {
       if (updateError.code === '23505') {
-        setError('Este username ya está en uso')
+        toast.error('Este username ya está en uso')
       } else {
-        setError(getDbErrorMessage(updateError, 'Error al guardar los cambios'))
+        toast.error(getDbErrorMessage(updateError, 'Error al guardar los cambios'))
         console.error('Update error:', updateError)
       }
     } else {
@@ -866,19 +1034,17 @@ export default function ProfilePage() {
       setBannerPreview(finalBannerUrl)
       setNewBannerFile(null)
       setRemoveBanner(false)
-      setSuccess(true)
-      setTimeout(() => setSuccess(false), 3000)
+      toast.success('Perfil actualizado correctamente')
     }
 
     setSaving(false)
   }
 
   const handleToggleEmailPref = async (nextValue: boolean) => {
-    if (!userId) return
+    if (!userId || savingEmailPref) return
     const previous = emailNotifications
     setEmailNotifications(nextValue)
     setSavingEmailPref(true)
-    setError(null)
 
     const { error: updateError } = await supabase
       .from('users')
@@ -891,10 +1057,9 @@ export default function ProfilePage() {
     if (updateError) {
       console.error('Error updating email preference:', updateError)
       setEmailNotifications(previous)
-      setError('No se pudo actualizar la preferencia de email')
+      toast.error('No se pudo actualizar la preferencia de email')
     } else {
-      setSuccess(true)
-      setTimeout(() => setSuccess(false), 3000)
+      toast.success('Perfil actualizado correctamente')
     }
 
     setSavingEmailPref(false)
@@ -910,11 +1075,10 @@ export default function ProfilePage() {
     })
 
     if (!validation.valid) {
-      setError(validation.error || 'Archivo no válido')
+      toast.error(validation.error || 'Archivo no válido')
       return
     }
 
-    setError(null)
     setNewAvatarFile(file)
     setRemoveAvatar(false)
 
@@ -941,11 +1105,10 @@ export default function ProfilePage() {
     })
 
     if (!validation.valid) {
-      setError(validation.error || 'Archivo no válido')
+      toast.error(validation.error || 'Archivo no válido')
       return
     }
 
-    setError(null)
     setNewBannerFile(file)
     setRemoveBanner(false)
 
@@ -962,21 +1125,10 @@ export default function ProfilePage() {
     setRemoveBanner(true)
   }
 
-  if (loading) {
-    return (
-      <main className="min-h-screen bg-background">
-        <div className="max-w-2xl mx-auto px-4 py-8">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 bg-muted rounded w-1/3"></div>
-            <div className="h-32 bg-muted rounded"></div>
-          </div>
-        </div>
-      </main>
-    )
-  }
+  if (loading) return <ProfileSkeleton />
 
   return (
-    <main className="min-h-screen bg-background">
+    <main className="fade-in min-h-screen bg-background">
       <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <Link
           href="/"
@@ -987,18 +1139,10 @@ export default function ProfilePage() {
         </Link>
 
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-12 h-12 rounded-full overflow-hidden bg-primary flex items-center justify-center">
-            {avatarPreview ? (
-              <Image
-                src={avatarPreview}
-                alt="Avatar"
-                width={48}
-                height={48}
-                className="w-full h-full object-cover"
-              />
-            ) : (
+          <div className="relative w-12 h-12 rounded-full overflow-hidden bg-primary flex items-center justify-center">
+            <Photo src={avatarPreview} alt="Avatar">
               <User className="h-6 w-6 text-white" />
-            )}
+            </Photo>
           </div>
           <div>
             <h1 className="text-2xl font-bold text-foreground">Tu perfil</h1>
@@ -1016,20 +1160,16 @@ export default function ProfilePage() {
           </div>
         )}
 
-        {success && (
-          <div className="mb-6 bg-success/10 border border-success/30 text-success px-4 py-3 rounded-lg">
-            Perfil actualizado correctamente
-          </div>
-        )}
-
         <div className="bg-card border border-border rounded-xl p-2 mb-6">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="relative grid grid-cols-2 gap-2">
+            <SlidingIndicator className="rounded-lg bg-primary" />
             <button
               type="button"
               onClick={() => setActiveTab('profile')}
-              className={`px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+              aria-pressed={activeTab === 'profile'}
+              className={`relative px-4 py-2.5 rounded-lg text-sm font-medium transition-[color,background-color,opacity] duration-150 active:opacity-70 ${
                 activeTab === 'profile'
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'indicated bg-primary text-primary-foreground'
                   : 'text-foreground hover:bg-muted'
               }`}
             >
@@ -1038,9 +1178,10 @@ export default function ProfilePage() {
             <button
               type="button"
               onClick={() => setActiveTab('bots')}
-              className={`px-4 py-2.5 rounded-lg text-sm font-medium transition-colors inline-flex items-center justify-center gap-2 ${
+              aria-pressed={activeTab === 'bots'}
+              className={`relative px-4 py-2.5 rounded-lg text-sm font-medium transition-[color,background-color,opacity] duration-150 active:opacity-70 inline-flex items-center justify-center gap-2 ${
                 activeTab === 'bots'
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'indicated bg-primary text-primary-foreground'
                   : 'text-foreground hover:bg-muted'
               }`}
             >
@@ -1050,24 +1191,17 @@ export default function ProfilePage() {
           </div>
         </div>
 
+        <SwapMotion id={activeTab} className="min-h-[60vh]">
         {activeTab === 'profile' && (
           <>
             <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6 space-y-6">
               <div>
                 <label className="block text-sm font-medium text-foreground mb-2">Avatar</label>
                 <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-full overflow-hidden border border-border bg-muted flex items-center justify-center">
-                    {avatarPreview ? (
-                      <Image
-                        src={avatarPreview}
-                        alt="Avatar"
-                        width={64}
-                        height={64}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
+                  <div className="relative w-16 h-16 flex-shrink-0 rounded-full overflow-hidden border border-border bg-muted flex items-center justify-center">
+                    <Photo src={avatarPreview} alt="Avatar">
                       <User className="h-7 w-7 text-muted-foreground" />
-                    )}
+                    </Photo>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1082,16 +1216,18 @@ export default function ProfilePage() {
                       />
                     </label>
 
-                    {(avatarPreview || avatarUrl || newAvatarFile) && (
-                      <button
-                        type="button"
-                        onClick={handleRemoveAvatar}
-                        className="btn btn-outline"
-                      >
-                        <X className="h-4 w-4" />
-                        Quitar
-                      </button>
-                    )}
+                    <Presence>
+                      {(avatarPreview || avatarUrl || newAvatarFile) && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveAvatar}
+                          className="btn btn-outline fade-in"
+                        >
+                          <X className="h-4 w-4" />
+                          Quitar
+                        </button>
+                      )}
+                    </Presence>
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-2">
@@ -1103,22 +1239,15 @@ export default function ProfilePage() {
                 <label className="block text-sm font-medium text-foreground mb-2">Banner del perfil</label>
                 <div className="space-y-3">
                   <div className="relative w-full h-32 rounded-xl overflow-hidden border border-border bg-muted">
-                    {bannerPreview ? (
-                      <Image
-                        src={bannerPreview}
-                        alt="Banner"
-                        fill
-                        className="object-cover"
-                      />
-                    ) : (
+                    <Photo src={bannerPreview} alt="Banner">
                       <div className="h-full w-full bg-primary/20" />
-                    )}
+                    </Photo>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="btn btn-outline">
                       <Upload className="h-4 w-4" />
-                      {bannerPreview || bannerUrl ? 'Cambiar banner' : 'Subir banner'}
+                      <SwapLabel on={Boolean(bannerPreview || bannerUrl)} off="Subir banner">Cambiar banner</SwapLabel>
                       <input
                         type="file"
                         accept="image/*"
@@ -1127,16 +1256,18 @@ export default function ProfilePage() {
                       />
                     </label>
 
-                    {(bannerPreview || bannerUrl || newBannerFile) && (
-                      <button
-                        type="button"
-                        onClick={handleRemoveBanner}
-                        className="btn btn-outline"
-                      >
-                        <X className="h-4 w-4" />
-                        Quitar
-                      </button>
-                    )}
+                    <Presence>
+                      {(bannerPreview || bannerUrl || newBannerFile) && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveBanner}
+                          className="btn btn-outline fade-in"
+                        >
+                          <X className="h-4 w-4" />
+                          Quitar
+                        </button>
+                      )}
+                    </Presence>
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-2">
@@ -1181,11 +1312,9 @@ export default function ProfilePage() {
               <div className="border-t border-border pt-5">
                 <div className="flex items-start gap-3">
                   <div className="flex-shrink-0 mt-0.5">
-                    {emailNotifications ? (
-                      <Bell className="h-5 w-5 text-primary" />
-                    ) : (
+                    <IconSwap on={!emailNotifications} off={<Bell className="h-5 w-5 text-primary" />}>
                       <BellOff className="h-5 w-5 text-muted-foreground" />
-                    )}
+                    </IconSwap>
                   </div>
                   <div className="flex-1 min-w-0">
                     <label htmlFor="email-notifications" className="block text-sm font-medium text-foreground">
@@ -1201,15 +1330,16 @@ export default function ProfilePage() {
                     role="switch"
                     aria-checked={emailNotifications}
                     onClick={() => handleToggleEmailPref(!emailNotifications)}
-                    disabled={savingEmailPref || !userId}
-                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
+                    aria-busy={savingEmailPref}
+                    disabled={!userId}
+                    className={`group relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
                       emailNotifications ? 'bg-primary' : 'bg-input'
                     }`}
                   >
                     <span
                       aria-hidden="true"
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                        emailNotifications ? 'translate-x-5' : 'translate-x-0'
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition-[width,transform] duration-200 ease-out group-active:w-6 ${
+                        emailNotifications ? 'translate-x-5 group-active:translate-x-4' : 'translate-x-0'
                       }`}
                     />
                   </button>
@@ -1228,17 +1358,10 @@ export default function ProfilePage() {
                   disabled={saving || !userId}
                   className="btn btn-primary"
                 >
-                  {saving ? (
-                    <>
-                      <LoadingSpinner size="sm" />
-                      Guardando...
-                    </>
-                  ) : (
-                    <>
-                      <Save className="h-4 w-4" />
-                      Guardar cambios
-                    </>
-                  )}
+                  <Pending on={saving}>
+                    <Save className="h-4 w-4" />
+                    Guardar cambios
+                  </Pending>
                 </button>
               </div>
             </form>
@@ -1261,7 +1384,7 @@ export default function ProfilePage() {
                   {myGroups.map((group) => (
                     <div
                       key={group.id}
-                      className="bg-card border border-border rounded-xl p-4 hover:border-primary/50 transition-all"
+                      className="bg-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors"
                     >
                       <div className="flex items-start gap-3">
                         <ChannelIcon channel={group} size={48} />
@@ -1313,29 +1436,23 @@ export default function ProfilePage() {
               Puedes generar 1 API key para publicar desde tu bot. El post queda marcado como bot y muestra el nombre del bot.
             </p>
 
-            {apiKeysError && (
+            <Collapse open={Boolean(apiKeysError)}>
               <div className="mb-4 bg-destructive/10 border border-destructive/30 text-destructive px-4 py-3 rounded-lg text-sm">
                 {apiKeysError}
               </div>
-            )}
+            </Collapse>
 
-            {newApiKeyPlain && (
+            <Collapse open={Boolean(newApiKeyPlain)}>
               <div className="mb-4 bg-success/10 border border-success/30 text-success px-4 py-3 rounded-lg">
                 <p className="text-sm font-medium mb-2">Guarda esta key ahora: solo se muestra una vez.</p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <code className="flex-1 text-xs bg-background border border-border rounded px-3 py-2 break-all">{newApiKeyPlain}</code>
-                  <button
-                    type="button"
-                    onClick={copyApiKey}
-                    className="btn btn-outline"
-                  >
-                    <Copy className="h-4 w-4" />
-                    Copiar
-                  </button>
+                  <CopyButton label="Copiar" onCopy={copyApiKey} />
                 </div>
               </div>
-            )}
+            </Collapse>
 
+            <AutoHeight id={apiKeys[0]?.id ?? 'none'}>
             {apiKeys.length === 0 && (
               <form onSubmit={handleCreateApiKey} className="flex flex-col sm:flex-row gap-2 mb-5">
                 <input
@@ -1351,7 +1468,7 @@ export default function ProfilePage() {
                   disabled={creatingApiKey}
                   className="btn btn-primary"
                 >
-                  {creatingApiKey ? 'Creando...' : 'Generar key'}
+                  <Pending on={creatingApiKey}>Generar key</Pending>
                 </button>
               </form>
             )}
@@ -1381,29 +1498,37 @@ export default function ProfilePage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    {/* Ancho completo: así ListMotion ve moverse los botones al entrar o salir Eliminar. */}
+                    <ListMotion className="flex items-center gap-2 sm:flex-1 sm:justify-end">
                       <span
-                        className={`text-xs px-2 py-1 rounded-full ${
+                        key="estado"
+                        className={`text-xs px-2 py-1 rounded-full transition-colors duration-200 ease-out ${
                           key.is_active
                             ? 'bg-success/10 text-success'
                             : 'bg-muted text-muted-foreground'
                         }`}
                       >
-                        {key.is_active ? 'Activa' : 'Revocada'}
+                        <SwapLabel on={!key.is_active} off="Activa">Revocada</SwapLabel>
                       </span>
 
                       <button
+                        key="alternar"
                         type="button"
                         onClick={() => handleToggleApiKey(key.id, !key.is_active)}
                         disabled={updatingApiKeyId === key.id}
                         className="btn btn-outline"
                       >
-                        {key.is_active ? <Power className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-                        {key.is_active ? 'Revocar' : 'Reactivar'}
+                        <Pending on={updatingApiKeyId === key.id && !apiKeyPendingDelete}>
+                          <IconSwap on={!key.is_active} off={<Power className="h-4 w-4" />}>
+                            <Bot className="h-4 w-4" />
+                          </IconSwap>
+                          <SwapLabel on={!key.is_active} off="Revocar">Reactivar</SwapLabel>
+                        </Pending>
                       </button>
 
                       {!key.is_active && (
                         <button
+                          key="eliminar"
                           type="button"
                           onClick={() => handleRequestDeleteApiKey(key)}
                           disabled={updatingApiKeyId === key.id}
@@ -1413,11 +1538,12 @@ export default function ProfilePage() {
                           Eliminar
                         </button>
                       )}
-                    </div>
+                    </ListMotion>
                   </div>
                 ))
               )}
             </div>
+            </AutoHeight>
 
             <div className="mt-5 bg-muted/50 rounded-lg p-3 text-xs text-muted-foreground">
               URL base para bots: <code>https://www.kodingvibes.com</code>
@@ -1426,14 +1552,7 @@ export default function ProfilePage() {
             <div className="mt-4 border border-border rounded-lg p-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-1">
                 <h3 className="text-sm font-semibold text-foreground">Documentación de la API Bot</h3>
-                <button
-                  type="button"
-                  onClick={copyBotApiDocs}
-                  className="btn btn-outline"
-                >
-                  {docsCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {docsCopied ? 'Copiado' : 'Copiar todo'}
-                </button>
+                <CopyButton label="Copiar todo" onCopy={copyBotApiDocs} />
               </div>
               <p className="text-xs text-muted-foreground mb-4">
                 Estilo referencia: endpoint, ejemplo de request y ejemplo de respuesta.
@@ -1446,7 +1565,7 @@ export default function ProfilePage() {
               <div className="space-y-3">
                 {BOT_ENDPOINT_DOCS.map((endpoint) => (
                   <details key={`${endpoint.method}-${endpoint.path}`} className="border border-border rounded-lg group" open={false}>
-                    <summary className="list-none cursor-pointer px-3 py-2.5 flex items-center gap-2 flex-wrap hover:bg-muted/50 rounded-lg">
+                    <summary className="list-none cursor-pointer px-3 py-2.5 flex items-center gap-2 flex-wrap hover:bg-muted/50 transition-colors rounded-lg">
                       <span
                         className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
                           endpoint.method === 'GET'
@@ -1461,8 +1580,10 @@ export default function ProfilePage() {
                         {endpoint.method}
                       </span>
                       <code className="text-xs break-all flex-1">{endpoint.path}</code>
-                      <span className="text-xs text-muted-foreground group-open:hidden">Ver</span>
-                      <span className="text-xs text-muted-foreground hidden group-open:inline">Ocultar</span>
+                      <span className="inline-grid justify-items-end text-xs text-muted-foreground">
+                        <span className="col-start-1 row-start-1 transition-[opacity,visibility] duration-150 group-open:invisible group-open:opacity-0">Ver</span>
+                        <span className="col-start-1 row-start-1 transition-[opacity,visibility] duration-150 invisible opacity-0 group-open:visible group-open:opacity-100">Ocultar</span>
+                      </span>
                     </summary>
 
                     <div className="px-3 pb-3">
@@ -1506,10 +1627,20 @@ export default function ProfilePage() {
                           <p className="text-xs text-muted-foreground">/{group.slug}</p>
                         </div>
                         <div className="flex items-center gap-2">
+                          <div className="order-last h-4 w-4 flex-shrink-0 sm:order-first">
+                            <Presence>
+                              {assigningGroupRole === group.id && (
+                                <div className="fade-in">
+                                  <div aria-hidden className="spinner text-muted-foreground" />
+                                </div>
+                              )}
+                            </Presence>
+                          </div>
                           <select
                             value={selectedRole}
                             onChange={(e) => handleAssignBotRole(group.id, e.target.value as 'member' | 'moderator')}
-                            disabled={apiKeys.length === 0 || assigningGroupRole === group.id}
+                            aria-busy={assigningGroupRole === group.id}
+                            disabled={apiKeys.length === 0}
                             className="px-3 py-2 text-sm bg-background border border-input rounded-lg"
                           >
                             <option value="member">Miembro</option>
@@ -1523,6 +1654,7 @@ export default function ProfilePage() {
               </div>
             )}
 
+            <Presence>
             {apiKeyPendingDelete && (
               <Dialog
                 title="¿Eliminar API key?"
@@ -1549,15 +1681,19 @@ export default function ProfilePage() {
                       disabled={updatingApiKeyId === apiKeyPendingDelete.id}
                       className="btn btn-danger"
                     >
-                      <Trash2 className="h-4 w-4" />
-                      {updatingApiKeyId === apiKeyPendingDelete.id ? 'Eliminando...' : 'Eliminar'}
+                      <Pending on={updatingApiKeyId === apiKeyPendingDelete.id}>
+                        <Trash2 className="h-4 w-4" />
+                        Eliminar
+                      </Pending>
                     </button>
                   </div>
               </Dialog>
             )}
+            </Presence>
             </div>
           </div>
         )}
+        </SwapMotion>
       </div>
     </main>
   )

@@ -3,6 +3,8 @@ import { getMessages, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import { routing } from '@/i18n/routing';
 import Header from '@/components/Header';
+import { NavProgress } from '@/components/motion/NavProgress';
+import { PageMotion } from '@/components/motion/PageMotion';
 
 type Props = {
   children: React.ReactNode;
@@ -34,6 +36,8 @@ export default async function LocaleLayout({ children, params }: Props) {
         client instead of via useSearchParams(), so it can render inline and
         needs no boundary.
       */}
+      <NavProgress />
+      <PageMotion />
       <Header />
       {children}
     </NextIntlClientProvider>

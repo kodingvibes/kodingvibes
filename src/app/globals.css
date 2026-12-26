@@ -76,7 +76,7 @@
 @layer components {
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold whitespace-nowrap;
-    transition: background-color 150ms, border-color 150ms, color 150ms, transform 150ms var(--ease-out);
+    transition: background-color 150ms, border-color 150ms, color 150ms, opacity 150ms ease-out, transform 150ms var(--ease-out);
   }
   .btn:active:not(:disabled) {
     transform: scale(0.97);
@@ -121,7 +121,8 @@
     @apply bg-destructive/90;
   }
   .field {
-    @apply w-full rounded-lg border border-input bg-card px-3 py-2.5 text-foreground transition-colors placeholder:text-muted-foreground;
+    @apply w-full rounded-lg border border-input bg-card px-3 py-2.5 text-foreground placeholder:text-muted-foreground;
+    transition: background-color 150ms, border-color 150ms, color 150ms, opacity 150ms ease-out;
   }
   .field:focus {
     @apply border-primary;
@@ -131,13 +132,17 @@
   }
   .icon-btn {
     @apply inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground;
-    transition: background-color 150ms, color 150ms, transform 150ms var(--ease-out);
+    transition: background-color 150ms, color 150ms, opacity 150ms ease-out, transform 150ms var(--ease-out);
   }
-  .icon-btn:hover {
+  .icon-btn:hover,
+  .icon-btn[aria-expanded='true'] {
     @apply bg-muted text-foreground;
   }
-  .icon-btn:active {
+  .icon-btn:active:not(:disabled) {
     transform: scale(0.92);
+  }
+  .icon-btn:disabled {
+    @apply opacity-50;
   }
   .menu {
     @apply rounded-xl border border-border bg-card p-1.5 text-foreground;
@@ -146,10 +151,18 @@
     transform-origin: top right;
   }
   .menu-item {
-    @apply flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground transition-colors;
+    @apply flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground;
+    transition: background-color 150ms, color 150ms, opacity 150ms ease-out, transform 150ms var(--ease-out);
   }
   .menu-item:hover {
     @apply bg-muted;
+  }
+  .menu-item:active:not(:disabled) {
+    @apply bg-input/60;
+    transform: scale(0.98);
+  }
+  .menu-item:disabled {
+    @apply opacity-60;
   }
   .skeleton {
     @apply rounded-lg bg-muted;
@@ -194,12 +207,15 @@
 @keyframes dialog-in {
   from { opacity: 0; transform: translateY(12px) scale(0.98); }
 }
-@keyframes toast-in {
-  from { opacity: 0; transform: translateY(16px); }
-}
 @keyframes skeleton {
   from { opacity: 1; }
   to { opacity: 0.45; }
+}
+@keyframes roll-out-up {
+  to { opacity: 0; transform: translateY(-80%); }
+}
+@keyframes roll-out-down {
+  to { opacity: 0; transform: translateY(80%); }
 }
 @keyframes roll-up {
   from { opacity: 0; transform: translateY(80%); }
@@ -211,19 +227,140 @@
   0% { transform: scale(0.7); }
   100% { transform: scale(1); }
 }
-@keyframes nav-progress {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(0.9); }
+
+@keyframes fade-out {
+  to { opacity: 0; }
+}
+@keyframes menu-out {
+  to { opacity: 0; transform: scale(0.97) translateY(-4px); }
+}
+@keyframes dialog-out {
+  to { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+@keyframes expand-y {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+/* No vale expand-y al revés: con el mismo nombre el navegador no la reinicia. */
+@keyframes collapse-y {
+  from { grid-template-rows: 1fr; opacity: 1; }
+  to { grid-template-rows: 0fr; opacity: 0; }
+}
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes spin-around {
+  to { transform: rotate(360deg); }
+}
+
+/* Botón a la espera (ver motion/Pending). */
+.pending { display: inline-grid; align-items: center; justify-items: center; }
+.pending > .pending-label, .pending > .spinner { grid-area: 1 / 1; transition: opacity 120ms ease-out; }
+.pending-label { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; }
+.pending[data-on] > .pending-label { opacity: 0; }
+.spinner {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: spin-around 700ms linear infinite;
+}
+.pending:not([data-on]) > .spinner { opacity: 0; animation-play-state: paused; }
+
+/* Dos iconos en un hueco (ver motion/IconSwap). */
+.icon-swap { display: inline-grid; }
+.icon-swap > span {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  transition: opacity 160ms ease-out, transform 220ms var(--ease-spring);
+}
+.icon-swap:not([data-on]) > span:last-child { opacity: 0; transform: rotate(-60deg) scale(0.5); }
+.icon-swap[data-on] > span:first-child { opacity: 0; transform: rotate(60deg) scale(0.5); }
+
+/* Sol y luna apilados: manda la clase .dark, que ya está antes de hidratar. */
+.theme-icon { display: inline-grid; }
+.theme-icon > * {
+  grid-area: 1 / 1;
+  transition: opacity 200ms ease-out, transform 300ms var(--ease-spring);
+}
+.theme-icon > :last-child,
+.dark .theme-icon > :first-child { opacity: 0; transform: rotate(-90deg) scale(0.5); }
+.dark .theme-icon > :last-child { opacity: 1; transform: none; }
+
+@keyframes flash {
+  from { background-color: rgb(var(--primary) / 0.18); }
+}
+/* Señala el comentario al que lleva un enlace o el que se acaba de publicar. */
+.flash { border-radius: 0.75rem; animation: flash 1800ms ease-out; }
+
+/* Lista de la misma página que se está volviendo a pedir. */
+.feed-list { transition: opacity 180ms ease-out; }
+[data-navigating='same'] .feed-list { opacity: 0.5; transition-delay: 120ms; }
+
+/* <details>: el contenido funde al abrir y, donde se puede, crece la altura. */
+details[open] > :not(summary) { animation: panel-in 200ms var(--ease-out); }
+@supports (interpolate-size: allow-keywords) {
+  details { interpolate-size: allow-keywords; }
+  details::details-content {
+    height: 0;
+    overflow: hidden;
+    transition: height 220ms var(--ease-out), content-visibility 220ms allow-discrete;
+  }
+  details[open]::details-content { height: auto; }
+}
+
+/* Despliegue en altura. Donde no se puede animar la rejilla, solo funde. */
+.collapse-y {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  animation: expand-y 220ms var(--ease-out);
+}
+.collapse-y > * {
+  min-height: 0;
+  /* Margen para que no se recorte el contorno de foco. */
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow: hidden;
+}
+.panel-in { animation: panel-in 200ms var(--ease-out); }
+
+/* Salidas: 160 ms, los mismos que espera <Presence>. */
+[data-closing] { pointer-events: none; }
+[data-closing] .fade-in { animation: fade-out 160ms ease-in forwards; }
+[data-closing] .vote-pop { animation: fade-out 160ms ease-in forwards; }
+[data-closing] .menu { animation: menu-out 160ms ease-in forwards; }
+[data-closing] .dialog-in { animation: dialog-out 160ms ease-in forwards; }
+[data-closing] .collapse-y { animation: collapse-y 160ms ease-in forwards; }
+
+.indicator {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: transform 260ms var(--ease-out), width 260ms var(--ease-out), height 260ms var(--ease-out);
+}
+.has-indicator > .indicator { opacity: 1; }
+/* La marca deslizante sustituye al estilo propio del elemento activo. */
+.has-indicator .indicated {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .fade-in { animation: fade 180ms ease-out; }
 .dialog-in { animation: dialog-in 220ms var(--ease-out); }
-.toast-in { animation: toast-in 240ms var(--ease-out); }
 .roll-up { animation: roll-up 220ms var(--ease-out); }
 .roll-down { animation: roll-down 220ms var(--ease-out); }
+.roll-out-up { animation: roll-out-up 220ms var(--ease-out) forwards; }
+.roll-out-down { animation: roll-out-down 220ms var(--ease-out) forwards; }
 .vote-pop { animation: vote-pop 280ms var(--ease-spring); }
 
-/* Aparece solo si la página tarda más de 120 ms en responder. */
+/* La mueve motion/NavProgress. */
 .nav-progress {
   position: fixed;
   top: 0;
@@ -234,7 +371,7 @@
   background: rgb(var(--primary));
   transform-origin: left;
   pointer-events: none;
-  animation: nav-progress 6s cubic-bezier(0.1, 0.8, 0.2, 1) 120ms backwards;
+  opacity: 0;
 }
 
 /* El cambio de tema se extiende desde el botón (ver theme-provider). */

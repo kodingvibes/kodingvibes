@@ -8,7 +8,13 @@ import remarkGfm from 'remark-gfm'
 // The highlighter is the heaviest part of the bundle and most content has no
 // code blocks. `ssr` keeps its default, so the server HTML is still complete,
 // and there is no `loading` on purpose: it would add a Suspense boundary.
-const CodeBlock = dynamic(() => import('./CodeBlock'))
+const loadCodeBlock = () => import('./CodeBlock')
+const CodeBlock = dynamic(loadCodeBlock)
+
+/** Pide el resaltador por adelantado, para que la vista previa no espere al abrirse. */
+export const preloadCodeBlock = () => {
+  loadCodeBlock().catch(() => {})
+}
 
 interface MarkdownContentProps {
   content: string
@@ -21,6 +27,12 @@ const components: Components = {
   // Personalizar enlaces para que se abran en nueva pestaña
   a: ({ ...props }) => (
     <a {...props} target="_blank" rel="noopener noreferrer" />
+  ),
+
+  // Sin altura reservada: puede ser una insignia o una captura entera.
+  img: ({ alt, src, title }) => (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt={alt ?? ''} title={title} decoding="async" className="max-h-[32rem] rounded-lg object-contain" />
   ),
 
   // Neutralizar el fondo que prose aplica al <pre> generado por react-markdown

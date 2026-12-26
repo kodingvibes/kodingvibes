@@ -4,7 +4,8 @@ import { createClient } from '@/lib/supabase/client'
 import { ChannelIcon } from '@/components/ui/Avatar'
 import { channelColor } from '@/lib/channel-color'
 import { getDbErrorMessage } from '@/lib/db-errors'
-import { confirmAction } from '@/lib/feedback'
+import { confirmAction, toast } from '@/lib/feedback'
+import { startNavigation } from '@/lib/motion'
 import { useParams } from 'next/navigation'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
@@ -14,10 +15,14 @@ import {
   Search, ChevronLeft, ChevronRight, 
   Upload, X
 } from 'lucide-react'
-import Image from 'next/image'
 import { compressImage } from '@/lib/utils'
 import { validateFile } from '@/lib/security/validation'
-import { LoadingSpinner } from '@/components/ui/Loading'
+import { FadeImage } from '@/components/motion/FadeImage'
+import { ListMotion } from '@/components/motion/ListMotion'
+import { Pending } from '@/components/motion/Pending'
+import { Collapse, Presence } from '@/components/motion/Presence'
+import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
+import { SwapMotion } from '@/components/motion/SwapMotion'
 import type { Tables } from '@/types/database'
 import { getPublicProfileHref } from '@/lib/profile'
 
@@ -68,6 +73,70 @@ function MemberAvatar({ member }: { member: GroupMember }) {
 }
 
 type TabType = 'settings' | 'tags' | 'moderators'
+type SavingAction = 'settings' | 'tag' | 'member'
+
+const MEMBERS_PER_PAGE = 10
+
+const filterMembers = (members: GroupMember[], query: string) => {
+  const search = query.toLowerCase()
+  return members.filter(({ users }) =>
+    (users.username || '').toLowerCase().includes(search) || (users.name || '').toLowerCase().includes(search)
+  )
+}
+
+const ROLE_BADGE: Record<GroupMember['role'], { label: string; className: string }> = {
+  admin: { label: 'Admin', className: 'bg-destructive/10 text-destructive' },
+  moderator: { label: 'Moderador', className: 'bg-primary/10 text-primary' },
+  member: { label: 'Miembro', className: 'bg-muted text-foreground' },
+}
+
+const TRASH_BUTTON =
+  'inline-flex p-2 text-destructive hover:bg-destructive/10 rounded-lg transition-[background-color,transform,opacity] duration-150 ease-out enabled:active:scale-[0.92] disabled:opacity-50'
+const PAGER_BUTTON =
+  'p-2 border border-input rounded-lg bg-card text-foreground hover:bg-muted transition-[background-color,transform,opacity] duration-150 ease-out enabled:active:scale-[0.92] disabled:opacity-50 disabled:cursor-not-allowed'
+
+const tabClass = (active: boolean) =>
+  `relative flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-[color,border-color,opacity] duration-150 active:opacity-70 ${
+    active
+      ? 'indicated border-primary text-primary'
+      : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
+  }`
+
+function AdminSkeleton() {
+  return (
+    <main className="min-h-screen" aria-busy="true">
+      <span role="status" className="sr-only">Cargando...</span>
+      <div aria-hidden className="container mx-auto px-4 py-8 max-w-4xl">
+        <div className="mb-8">
+          <div className="skeleton mb-4 h-5 w-32" />
+          <div className="flex items-center gap-4">
+            <div className="skeleton h-16 w-16 flex-shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="skeleton h-8 w-3/4 max-w-sm sm:h-9" />
+              <div className="skeleton mt-2 h-5 w-2/3 max-w-xs" />
+            </div>
+          </div>
+        </div>
+        <div className="mb-6 flex h-[54px] items-center gap-6 border-b border-border px-3 sm:gap-12 sm:px-6">
+          <div className="skeleton h-5 w-20" />
+          <div className="skeleton h-5 w-20" />
+          <div className="skeleton h-5 w-20" />
+        </div>
+        <div className="bg-card rounded-xl border border-border p-6">
+          <div className="skeleton mb-6 h-7 w-48" />
+          <div className="space-y-6">
+            {['h-[46px]', 'h-[140px]', 'h-20', 'h-16', 'h-16'].map((height, index) => (
+              <div key={index}>
+                <div className="skeleton mb-2 h-5 w-36" />
+                <div className={`skeleton ${height}`} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </main>
+  )
+}
 
 export default function GroupAdminPage() {
   const router = useRouter()
@@ -79,14 +148,14 @@ export default function GroupAdminPage() {
   const [tags, setTags] = useState<GroupTag[]>([])
   const [members, setMembers] = useState<GroupMember[]>([])
   const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
+  const [savingAction, setSavingAction] = useState<SavingAction | null>(null)
+  const saving = savingAction !== null
   const [deletingTag, setDeletingTag] = useState<string | null>(null)
   const [changingRole, setChangingRole] = useState<string | null>(null)
   const [removingMember, setRemovingMember] = useState<string | null>(null)
   const [isAdmin, setIsAdmin] = useState(false)
   const [isCreator, setIsCreator] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   
   // Settings tab state
   const [groupName, setGroupName] = useState('')
@@ -110,7 +179,6 @@ export default function GroupAdminPage() {
   const [newMemberUsername, setNewMemberUsername] = useState('')
   const [canAddMembers, setCanAddMembers] = useState(false)
   const [canManageTags, setCanManageTags] = useState(false)
-  const membersPerPage = 10
   
   const supabase = createClient()
 
@@ -119,6 +187,7 @@ export default function GroupAdminPage() {
       try {
         const { data: { user } } = await supabase.auth.getUser()
         if (!user) {
+          startNavigation()
           router.push('/channels')
           return
         }
@@ -132,6 +201,7 @@ export default function GroupAdminPage() {
           .single()
 
         if (groupError || !groupData) {
+          startNavigation()
           router.push('/channels')
           return
         }
@@ -162,6 +232,7 @@ export default function GroupAdminPage() {
         const userIsGroupStaff = userIsCreator || memberData?.role === 'admin' || memberData?.role === 'moderator'
 
         if (!userIsGroupStaff && !userData?.is_admin) {
+          startNavigation()
           router.push(`/channel/${slug}`)
           return
         }
@@ -213,7 +284,7 @@ export default function GroupAdminPage() {
         }
       } catch (err) {
         console.error('Error:', err)
-        setError('Error al cargar los datos')
+        setLoadError('Error al cargar los datos')
       } finally {
         setLoading(false)
       }
@@ -252,7 +323,7 @@ export default function GroupAdminPage() {
       allowedTypes: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'],
     })
     if (!validation.valid) {
-      setError(validation.error || 'Imagen no válida')
+      toast.error(validation.error || 'Imagen no válida')
       return
     }
 
@@ -273,7 +344,7 @@ export default function GroupAdminPage() {
       allowedTypes: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'],
     })
     if (!validation.valid) {
-      setError(validation.error || 'Imagen no válida')
+      toast.error(validation.error || 'Imagen no válida')
       return
     }
 
@@ -299,15 +370,13 @@ export default function GroupAdminPage() {
 
   const handleUpdateGroupSettings = async () => {
     if (!groupName.trim()) {
-      setError('El nombre del canal no puede estar vacío')
+      toast.error('El nombre del canal no puede estar vacío')
       return
     }
 
     if (!group) return
 
-    setSaving(true)
-    setError(null)
-    setSuccess(null)
+    setSavingAction('settings')
 
     try {
       let finalIconUrl = groupIconUrl
@@ -344,12 +413,12 @@ export default function GroupAdminPage() {
 
       if (updateError) {
         console.error('Error updating channel:', updateError)
-        setError(getDbErrorMessage(updateError, 'Error al actualizar el canal'))
+        toast.error(getDbErrorMessage(updateError, 'Error al actualizar el canal'))
         return
       }
       // Un UPDATE bloqueado por RLS no da error: devuelve 0 filas
       if (updatedRows.length === 0) {
-        setError('Solo el creador del canal puede cambiar los ajustes')
+        toast.error('Solo el creador del canal puede cambiar los ajustes')
         return
       }
 
@@ -367,40 +436,38 @@ export default function GroupAdminPage() {
       setGroupBannerUrl(finalBannerUrl)
       setNewIconFile(null)
       setNewBannerFile(null)
-      setIconPreview(null)
-      setBannerPreview(null)
-      
-      setSuccess('Configuración del canal actualizada')
-      setTimeout(() => setSuccess(null), 3000)
+      // La vista previa ya muestra lo guardado: cambiarla por la URL parpadearía.
+      if (finalIconUrl === groupIconUrl) setIconPreview(null)
+      if (finalBannerUrl === groupBannerUrl) setBannerPreview(null)
+
+      toast.success('Configuración del canal actualizada')
     } catch (err) {
       console.error('Error:', err)
-      setError('Error al actualizar el canal')
+      toast.error('Error al actualizar el canal')
     } finally {
-      setSaving(false)
+      setSavingAction(null)
     }
   }
 
   const handleAddTag = async () => {
     if (!newTagName.trim()) {
-      setError('El nombre del tag no puede estar vacío')
+      toast.error('El nombre del tag no puede estar vacío')
       return
     }
 
     if (tags.length >= 10) {
-      setError('No puedes tener más de 10 tags en un canal')
+      toast.error('No puedes tener más de 10 tags en un canal')
       return
     }
 
     if (!group) return
 
-    setSaving(true)
-    setError(null)
-    setSuccess(null)
+    setSavingAction('tag')
 
     try {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) {
-        setError('Debes estar autenticado')
+        toast.error('Debes estar autenticado')
         return
       }
 
@@ -417,24 +484,22 @@ export default function GroupAdminPage() {
 
       if (insertError) {
         if (insertError.message.includes('duplicate')) {
-          setError('Ya existe un tag con ese nombre en este canal')
+          toast.error('Ya existe un tag con ese nombre en este canal')
         } else {
-          setError('Error al crear el tag: ' + insertError.message)
+          toast.error('Error al crear el tag: ' + insertError.message)
         }
         return
       }
 
-      setTags([...tags, data])
+      setTags((current) => [...current, data])
       setNewTagName('')
       setNewTagColor('#6366f1')
-      setSuccess('Tag creado')
-      
-      setTimeout(() => setSuccess(null), 3000)
+      toast.success('Tag creado')
     } catch (err) {
       console.error('Error:', err)
-      setError('Error al crear el tag')
+      toast.error('Error al crear el tag')
     } finally {
-      setSaving(false)
+      setSavingAction(null)
     }
   }
 
@@ -444,8 +509,6 @@ export default function GroupAdminPage() {
     }
 
     setDeletingTag(tagId)
-    setError(null)
-    setSuccess(null)
 
     try {
       const { error: deleteError } = await supabase
@@ -454,17 +517,15 @@ export default function GroupAdminPage() {
         .eq('id', tagId)
 
       if (deleteError) {
-        setError('Error al eliminar el tag: ' + deleteError.message)
+        toast.error('Error al eliminar el tag: ' + deleteError.message)
         return
       }
 
-      setTags(tags.filter(tag => tag.id !== tagId))
-      setSuccess('Tag eliminado')
-      
-      setTimeout(() => setSuccess(null), 3000)
+      setTags((current) => current.filter(tag => tag.id !== tagId))
+      toast.success('Tag eliminado')
     } catch (err) {
       console.error('Error:', err)
-      setError('Error al eliminar el tag')
+      toast.error('Error al eliminar el tag')
     } finally {
       setDeletingTag(null)
     }
@@ -474,9 +535,7 @@ export default function GroupAdminPage() {
     e.preventDefault()
     if (!group || !newMemberUsername.trim()) return
 
-    setSaving(true)
-    setError(null)
-    setSuccess(null)
+    setSavingAction('member')
 
     try {
       const { error: addError } = await supabase.rpc('add_group_member', {
@@ -485,7 +544,7 @@ export default function GroupAdminPage() {
       })
 
       if (addError) {
-        setError(addError.message)
+        toast.error(addError.message)
         return
       }
 
@@ -495,28 +554,45 @@ export default function GroupAdminPage() {
         .eq('group_id', group.id)
         .order('joined_at', { ascending: true })
 
-      if (membersData) setMembers(membersData as GroupMember[])
+      if (membersData) {
+        const updated = membersData as GroupMember[]
+        setMembers(updated)
+        // La lista va por fecha de ingreso: el nuevo puede caer en otra página.
+        const username = newMemberUsername.trim().toLowerCase()
+        const index = filterMembers(updated, searchQuery).findIndex(
+          (member) => member.users.username?.toLowerCase() === username
+        )
+        if (index >= 0) setCurrentPage(Math.floor(index / MEMBERS_PER_PAGE) + 1)
+      }
 
-      setSuccess(`${newMemberUsername.trim()} ya es miembro del canal`)
+      toast.success(`${newMemberUsername.trim()} ya es miembro del canal`)
       setNewMemberUsername('')
-      setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
       console.error('Error:', err)
-      setError('Error al agregar al miembro')
+      toast.error('Error al agregar al miembro')
     } finally {
-      setSaving(false)
+      setSavingAction(null)
     }
   }
 
   const handleChangeRole = async (memberId: string, newRole: 'member' | 'moderator' | 'admin') => {
+    // Un cambio a la vez, para que deshacer uno no pise otro.
+    if (changingRole !== null) return
     if (!isCreator) {
-      setError('Solo el creador del canal puede cambiar roles')
+      toast.error('Solo el creador del canal puede cambiar roles')
       return
     }
 
+    const changedMember = members.find(m => m.id === memberId)
+    if (!changedMember) return
+
+    const setRole = (role: GroupMember['role']) =>
+      setMembers((current) => current.map(member =>
+        member.id === memberId ? { ...member, role } : member
+      ))
+
     setChangingRole(memberId)
-    setError(null)
-    setSuccess(null)
+    setRole(newRole)
 
     try {
       const { error: updateError } = await supabase
@@ -525,21 +601,16 @@ export default function GroupAdminPage() {
         .eq('id', memberId)
 
       if (updateError) {
-        setError('Error al cambiar el rol: ' + updateError.message)
+        setRole(changedMember.role)
+        toast.error('Error al cambiar el rol: ' + updateError.message)
         return
       }
 
-      setMembers(members.map(member => 
-        member.id === memberId ? { ...member, role: newRole } : member
-      ))
-      
-      const changedMember = members.find(m => m.id === memberId)
-      setSuccess(`Rol de ${changedMember ? getMemberLabel(changedMember) : 'usuario'} actualizado a ${newRole}`)
-      
-      setTimeout(() => setSuccess(null), 3000)
+      toast.success(`Rol de ${getMemberLabel(changedMember)} actualizado a ${newRole}`)
     } catch (err) {
       console.error('Error:', err)
-      setError('Error al cambiar el rol')
+      setRole(changedMember.role)
+      toast.error('Error al cambiar el rol')
     } finally {
       setChangingRole(null)
     }
@@ -550,12 +621,12 @@ export default function GroupAdminPage() {
     if (!member) return
 
     if (!isCreator && member.role === 'moderator') {
-      setError('Solo el creador del canal puede remover moderadores')
+      toast.error('Solo el creador del canal puede remover moderadores')
       return
     }
 
     if (memberUserId === group?.created_by) {
-      setError('No puedes remover al creador del canal')
+      toast.error('No puedes remover al creador del canal')
       return
     }
 
@@ -564,8 +635,6 @@ export default function GroupAdminPage() {
     }
 
     setRemovingMember(memberId)
-    setError(null)
-    setSuccess(null)
 
     try {
       const { error: deleteError } = await supabase
@@ -574,46 +643,52 @@ export default function GroupAdminPage() {
         .eq('id', memberId)
 
       if (deleteError) {
-        setError('Error al remover al miembro: ' + deleteError.message)
+        toast.error('Error al remover al miembro: ' + deleteError.message)
         return
       }
 
-      setMembers(members.filter(m => m.id !== memberId))
-      setSuccess(`${getMemberLabel(member)} ha sido removido del canal`)
-      
-      setTimeout(() => setSuccess(null), 3000)
+      setMembers((current) => current.filter(m => m.id !== memberId))
+      toast.success(`${getMemberLabel(member)} ha sido removido del canal`)
     } catch (err) {
       console.error('Error:', err)
-      setError('Error al remover al miembro')
+      toast.error('Error al remover al miembro')
     } finally {
       setRemovingMember(null)
     }
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen">
-        <div className="container mx-auto px-4 py-8">
-          <div className="flex items-center justify-center h-64">
-            <div className="text-lg text-muted-foreground">Cargando...</div>
-          </div>
-        </div>
-      </div>
-    )
+  const loadErrorBox = loadError && (
+    <div className="mb-6 p-4 bg-destructive/10 border border-destructive/30 rounded-lg flex items-start gap-3">
+      <AlertCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
+      <p className="text-sm text-destructive">{loadError}</p>
+    </div>
+  )
+
+  if (loading || !isAdmin || !group) {
+    // Sin permiso o sin canal se está redirigiendo: el esqueleto evita la página en blanco.
+    if (!loadErrorBox) return <AdminSkeleton />
+    return <div className="fade-in container mx-auto px-4 py-8 max-w-4xl">{loadErrorBox}</div>
   }
 
-  if (!isAdmin || !group) {
-    return null
-  }
+  const iconSrc = iconPreview || groupIconUrl
+  const bannerSrc = bannerPreview || groupBannerUrl
+
+  const filteredMembers = filterMembers(members, searchQuery)
+  const totalPages = Math.ceil(filteredMembers.length / MEMBERS_PER_PAGE)
+  // Al quitar al último de la última página, esa página deja de existir.
+  const page = Math.min(currentPage, Math.max(totalPages, 1))
+  const startIndex = (page - 1) * MEMBERS_PER_PAGE
+  const endIndex = startIndex + MEMBERS_PER_PAGE
+  const paginatedMembers = filteredMembers.slice(startIndex, endIndex)
 
   return (
-    <div className="min-h-screen">
+    <main className="fade-in min-h-screen">
       <div className="container mx-auto px-4 py-8 max-w-4xl">
         {/* Header */}
         <div className="mb-8">
           <Link
             href={`/channel/${slug}`}
-            className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4"
+            className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
             Volver al canal
@@ -621,42 +696,27 @@ export default function GroupAdminPage() {
           
           <div className="flex items-center gap-4">
             <ChannelIcon channel={group} size={64} />
-            <div>
+            <SwapMotion id={group.name}>
               <h1 className="text-2xl font-bold sm:text-3xl">
                 Administrar {group.name}
               </h1>
                 <p className="text-muted-foreground mt-1">
                  Gestiona la configuración de tu canal
                 </p>
-            </div>
+            </SwapMotion>
           </div>
         </div>
 
-        {/* Alerts */}
-        {error && (
-          <div className="mb-6 p-4 bg-destructive/10 border border-destructive/30 rounded-lg flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-destructive">{error}</p>
-          </div>
-        )}
-
-        {success && (
-          <div className="mb-6 p-4 bg-success/10 border border-success/30 rounded-lg flex items-start gap-3">
-            <Check className="w-5 h-5 text-success flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-success">{success}</p>
-          </div>
-        )}
+        {loadErrorBox}
 
         {/* Tabs */}
         <div className="mb-6 border-b border-border">
-          <nav className="no-scrollbar -mb-px flex overflow-x-auto" aria-label="Secciones">
+          <nav className="no-scrollbar relative -mb-px flex overflow-x-auto" aria-label="Secciones">
+            <SlidingIndicator className="border-b-2 border-primary" />
             <button
               onClick={() => setActiveTab('settings')}
-              className={`flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-colors ${
-                activeTab === 'settings'
-                  ? 'border-primary text-primary'
-                  : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
-              }`}
+              aria-pressed={activeTab === 'settings'}
+              className={tabClass(activeTab === 'settings')}
             >
               <div className="flex items-center gap-2">
                 <Settings className="w-4 h-4" />
@@ -666,42 +726,37 @@ export default function GroupAdminPage() {
             {canManageTags && (
               <button
                 onClick={() => setActiveTab('tags')}
-                className={`flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-colors ${
-                  activeTab === 'tags'
-                    ? 'border-primary text-primary'
-                    : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
-                }`}
+                aria-pressed={activeTab === 'tags'}
+                className={tabClass(activeTab === 'tags')}
               >
                 <div className="flex items-center gap-2">
                   <Tag className="w-4 h-4" />
                   Tags
-                  <span className="ml-1 hidden rounded-full bg-muted px-2 py-0.5 text-xs sm:inline">
+                  <SwapMotion as="span" id={String(tags.length)} className="ml-1 hidden rounded-full bg-muted px-2 py-0.5 text-xs sm:inline">
                     {tags.length}/10
-                  </span>
+                  </SwapMotion>
                 </div>
               </button>
             )}
             {(isCreator || canAddMembers) && (
               <button
                 onClick={() => setActiveTab('moderators')}
-                className={`flex-shrink-0 px-3 py-4 text-sm sm:px-6 font-medium border-b-2 transition-colors ${
-                  activeTab === 'moderators'
-                    ? 'border-primary text-primary'
-                    : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
-                }`}
+                aria-pressed={activeTab === 'moderators'}
+                className={tabClass(activeTab === 'moderators')}
               >
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4" />
                   Miembros
-                  <span className="ml-1 hidden rounded-full bg-muted px-2 py-0.5 text-xs sm:inline">
+                  <SwapMotion as="span" id={String(members.length)} className="ml-1 hidden rounded-full bg-muted px-2 py-0.5 text-xs sm:inline">
                     {members.length}
-                  </span>
+                  </SwapMotion>
                 </div>
               </button>
             )}
           </nav>
         </div>
 
+        <SwapMotion id={activeTab} className="min-h-[60vh]">
         {/* Settings Tab */}
         {activeTab === 'settings' && (
           <div className="bg-card rounded-xl border border-border p-6">
@@ -753,32 +808,34 @@ export default function GroupAdminPage() {
                 </label>
                 <div className="flex items-start gap-4">
                   {/* Preview */}
-                  <div className="relative flex-shrink-0">
-                    {iconPreview || groupIconUrl ? (
-                      <div className="relative w-20 h-20 rounded-xl overflow-hidden">
-                        <Image
-                          src={iconPreview || groupIconUrl || ''}
-                          alt="Icono del canal"
-                          fill
-                          className="object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={removeIcon}
-                          aria-label="Quitar icono"
-                          className="absolute top-1 right-1 z-10 bg-destructive text-white dark:text-background rounded-full p-1 hover:bg-destructive/90 transition-colors"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div
-                        className="w-20 h-20 rounded-xl flex items-center justify-center text-white text-2xl font-bold shadow-lg"
-                        style={{ backgroundColor: channelColor({ color: groupColor, slug }) }}
-                      >
-                        {groupName ? groupName[0].toUpperCase() : 'G'}
-                      </div>
-                    )}
+                  <div className="relative h-20 w-20 flex-shrink-0">
+                    <div
+                      aria-hidden={iconSrc ? true : undefined}
+                      className={`w-20 h-20 rounded-xl flex items-center justify-center text-white text-2xl font-bold shadow-lg transition-opacity duration-200 ease-out ${iconSrc ? 'opacity-0' : ''}`}
+                      style={{ backgroundColor: channelColor({ color: groupColor, slug }) }}
+                    >
+                      {groupName ? groupName[0].toUpperCase() : 'G'}
+                    </div>
+                    <Presence>
+                      {iconSrc && (
+                        <div className="fade-in absolute left-0 top-0 h-20 w-20 rounded-xl overflow-hidden">
+                          <FadeImage
+                            src={iconSrc}
+                            alt="Icono del canal"
+                            fill
+                            className="object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={removeIcon}
+                            aria-label="Quitar icono"
+                            className="absolute top-1 right-1 z-10 bg-destructive text-white dark:text-background rounded-full p-1 hover:bg-destructive/90 transition duration-150 ease-out active:scale-90"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </Presence>
                   </div>
                   
                   {/* Upload controls */}
@@ -809,26 +866,28 @@ export default function GroupAdminPage() {
                 <label className="block text-sm font-medium text-foreground mb-2">
                   Banner del canal
                 </label>
-                {bannerPreview || groupBannerUrl ? (
-                  <div className="relative mb-2">
+                <Collapse open={Boolean(bannerSrc)}>
+                  <div className="relative pb-2">
                     <div className="relative w-full h-32 rounded-xl overflow-hidden">
-                      <Image
-                        src={bannerPreview || groupBannerUrl || ''}
-                        alt="Banner del canal"
-                        fill
-                        className="object-cover"
-                      />
+                      {bannerSrc && (
+                        <FadeImage
+                          src={bannerSrc}
+                          alt="Banner del canal"
+                          fill
+                          className="object-cover"
+                        />
+                      )}
                     </div>
                     <button
                       type="button"
                       onClick={removeBanner}
                       aria-label="Quitar banner"
-                      className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors"
+                      className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition duration-150 ease-out active:scale-90"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                ) : null}
+                </Collapse>
                 <input
                   type="file"
                   accept="image/*"
@@ -841,7 +900,9 @@ export default function GroupAdminPage() {
                   className="btn btn-quiet"
                 >
                   <Upload className="w-4 h-4" />
-                  {groupBannerUrl ? 'Cambiar banner' : 'Subir banner'}
+                  <SwapMotion as="span" id={groupBannerUrl ? 'cambiar' : 'subir'} className="inline-block">
+                    {groupBannerUrl ? 'Cambiar banner' : 'Subir banner'}
+                  </SwapMotion>
                 </label>
                   <p className="mt-2 text-xs text-muted-foreground">
                     Imagen horizontal. Hasta 25MB (GIF, 5MB). Se reduce y convierte a WebP.
@@ -915,17 +976,10 @@ export default function GroupAdminPage() {
                   disabled={saving}
                   className="btn btn-primary"
                 >
-                  {saving ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      Guardando...
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-4 h-4" />
-                      Guardar cambios
-                    </>
-                  )}
+                  <Pending on={savingAction === 'settings'}>
+                    <Check className="w-4 h-4" />
+                    Guardar cambios
+                  </Pending>
                 </button>
               </div>
             </div>
@@ -940,9 +994,9 @@ export default function GroupAdminPage() {
                 <h2 className="text-xl font-semibold text-foreground">
                   Tags del canal
                 </h2>
-              <span className="ml-auto text-sm text-muted-foreground">
+              <SwapMotion as="span" id={String(tags.length)} className="ml-auto text-sm text-muted-foreground">
                 {tags.length}/10
-              </span>
+              </SwapMotion>
             </div>
 
             {/* Add Tag Form */}
@@ -981,56 +1035,55 @@ export default function GroupAdminPage() {
                   disabled={saving || tags.length >= 10 || !newTagName.trim()}
                   className="btn btn-primary"
                 >
-                  <Plus className="w-4 h-4" />
-                  Agregar
+                  <Pending on={savingAction === 'tag'}>
+                    <Plus className="w-4 h-4" />
+                    Agregar
+                  </Pending>
                 </button>
               </div>
             </div>
 
-            {/* Tags List */}
-            {tags.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Tag className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                <p>No hay tags creados todavía</p>
-                <p className="text-sm mt-1">Crea el primer tag para tu grupo</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {tags.map((tag) => (
+            {/* La nota va dentro de la lista para que se deslice con ella. */}
+            <ListMotion grow className="space-y-2">
+              {tags.length === 0 && (
+                <div key="empty" className="text-center py-8 text-muted-foreground">
+                  <Tag className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                  <p>No hay tags creados todavía</p>
+                  <p className="text-sm mt-1">Crea el primer tag para tu grupo</p>
+                </div>
+              )}
+              {tags.map((tag) => (
+                <div
+                  key={tag.id}
+                  className="flex items-center gap-3 p-3 bg-muted rounded-lg border border-border hover:border-input transition-colors"
+                >
                   <div
-                    key={tag.id}
-                    className="flex items-center gap-3 p-3 bg-muted rounded-lg border border-border hover:border-input transition-colors"
+                    className="w-4 h-4 rounded"
+                    style={{ backgroundColor: tag.color }}
+                  />
+                  <span className="flex-1 text-foreground font-medium">
+                    {tag.name}
+                  </span>
+                  <button
+                    onClick={() => handleDeleteTag(tag.id)}
+                    disabled={deletingTag === tag.id}
+                    className={TRASH_BUTTON}
+                    title="Eliminar tag"
                   >
-                    <div
-                      className="w-4 h-4 rounded"
-                      style={{ backgroundColor: tag.color }}
-                    />
-                    <span className="flex-1 text-foreground font-medium">
-                      {tag.name}
-                    </span>
-                    <button
-                      onClick={() => handleDeleteTag(tag.id)}
-                      disabled={deletingTag === tag.id}
-                      className="p-2 text-destructive hover:bg-destructive/10 rounded-lg transition-colors disabled:opacity-50"
-                      title="Eliminar tag"
-                    >
-                      {deletingTag === tag.id ? (
-                        <LoadingSpinner size="sm" />
-                      ) : (
-                        <Trash2 className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                ))}
+                    <Pending on={deletingTag === tag.id}>
+                      <Trash2 className="w-4 h-4" />
+                    </Pending>
+                  </button>
+                </div>
+              ))}
+              <div key="info" className="pt-4">
+                <div className="p-4 bg-primary/10 border border-primary/30 rounded-lg">
+                  <p className="text-sm text-primary">
+                    <strong>Nota:</strong> Los tags que crees aquí estarán disponibles para que los miembros los usen al crear posts en este grupo. Puedes crear hasta 10 tags personalizados.
+                  </p>
+                </div>
               </div>
-            )}
-
-            {/* Info */}
-            <div className="mt-6 p-4 bg-primary/10 border border-primary/30 rounded-lg">
-              <p className="text-sm text-primary">
-                <strong>Nota:</strong> Los tags que crees aquí estarán disponibles para que los miembros los usen al crear posts en este grupo. Puedes crear hasta 10 tags personalizados.
-              </p>
-            </div>
+            </ListMotion>
           </div>
         )}
 
@@ -1070,9 +1123,9 @@ export default function GroupAdminPage() {
                   className="field pl-10 pr-4"
                 />
               </div>
-              <div className="text-sm text-muted-foreground">
+              <SwapMotion id={String(members.length)} className="text-sm text-muted-foreground">
                 {members.length} {members.length === 1 ? 'miembro' : 'miembros'}
-              </div>
+              </SwapMotion>
             </div>
 
             {canAddMembers && (
@@ -1090,173 +1143,154 @@ export default function GroupAdminPage() {
                   disabled={saving || !newMemberUsername.trim()}
                   className="btn btn-primary"
                 >
-                  Agregar
+                  <Pending on={savingAction === 'member'}>Agregar</Pending>
                 </button>
               </form>
             )}
 
             {/* Members List with Role Management */}
-            <div className="space-y-2">
-              {(() => {
-                // Filter members based on search query
-                const filteredMembers = members.filter(member => {
-                  const searchLower = searchQuery.toLowerCase()
-                  const username = (member.users.username || '').toLowerCase()
-                  const name = (member.users.name || '').toLowerCase()
-                  return username.includes(searchLower) || name.includes(searchLower)
-                })
+            <SwapMotion id={String(page)}>
+              {/* Al cambiar de página se remonta: entra el bloque entero, no fila a fila.
+                  La altura mínima (10 filas) deja quietos los botones de página. */}
+              <ListMotion key={page} grow className={`space-y-2 ${totalPages > 1 ? 'min-h-[772px]' : ''}`}>
+                {filteredMembers.length === 0 && (
+                  <div key="empty" className="text-center py-12 text-muted-foreground">
+                    {searchQuery ? (
+                      <>
+                        <Search className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                        <p>No se encontraron miembros</p>
+                        <p className="text-sm mt-1">Intenta con otro término de búsqueda</p>
+                      </>
+                    ) : (
+                      <>
+                        <Users className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                        <p>No hay miembros en el canal</p>
+                      </>
+                    )}
+                  </div>
+                )}
+                {paginatedMembers.map((member) => {
+                  const isGroupCreator = member.user_id === group.created_by
+                  const badge = ROLE_BADGE[member.role] ?? ROLE_BADGE.member
 
-                // Calculate pagination
-                const totalPages = Math.ceil(filteredMembers.length / membersPerPage)
-                const startIndex = (currentPage - 1) * membersPerPage
-                const endIndex = startIndex + membersPerPage
-                const paginatedMembers = filteredMembers.slice(startIndex, endIndex)
-
-                if (filteredMembers.length === 0) {
                   return (
-                    <div className="text-center py-12 text-muted-foreground">
-                      {searchQuery ? (
-                        <>
-                          <Search className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                          <p>No se encontraron miembros</p>
-                          <p className="text-sm mt-1">Intenta con otro término de búsqueda</p>
-                        </>
-                      ) : (
-                        <>
-                          <Users className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                          <p>No hay miembros en el canal</p>
-                        </>
+                    <div
+                      key={member.id}
+                      className="flex items-center gap-3 p-3 bg-muted rounded-lg border border-border hover:border-input transition-colors"
+                    >
+                      {/* Avatar */}
+                      <div className="flex-shrink-0">
+                        <Link href={getPublicProfileHref(member.users.username, member.user_id)}>
+                          <MemberAvatar member={member} />
+                        </Link>
+                      </div>
+
+                      {/* User Info */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Link
+                            href={getPublicProfileHref(member.users.username, member.user_id)}
+                            className="text-sm font-medium text-foreground truncate flex items-center gap-2 hover:text-primary transition-colors"
+                          >
+                            <span>{member.users.name || getMemberLabel(member)}</span>
+                          </Link>
+                          {isGroupCreator ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-up/10 text-up flex-shrink-0">
+                              Creador
+                            </span>
+                          ) : (
+                            <span className={`relative inline-flex items-center px-2 py-0.5 rounded text-xs font-medium flex-shrink-0 transition-colors duration-200 ${badge.className}`}>
+                              <SwapMotion as="span" id={member.role} className="inline-block">
+                                {badge.label}
+                              </SwapMotion>
+                              {/* Fuera del flujo para que no empuje nada. */}
+                              <Presence>
+                                {changingRole === member.id && (
+                                  <span className="fade-in absolute left-full ml-2 text-muted-foreground">
+                                    <span aria-hidden className="spinner block" />
+                                    <span className="sr-only" role="status">Procesando</span>
+                                  </span>
+                                )}
+                              </Presence>
+                            </span>
+                          )}
+                        </div>
+                        <Link
+                          href={getPublicProfileHref(member.users.username, member.user_id)}
+                          className="text-xs text-muted-foreground truncate hover:text-primary transition-colors"
+                        >
+                          @{getMemberLabel(member)}
+                        </Link>
+                      </div>
+
+                      {/* Role Selector - Only for non-creators */}
+                      {!isGroupCreator && (
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          {isCreator && (
+                            <select
+                              value={member.role}
+                              onChange={(e) => handleChangeRole(member.id, e.target.value as GroupMember['role'])}
+                              disabled={saving}
+                              aria-busy={changingRole === member.id}
+                              className="px-3 py-1.5 text-sm border border-input rounded-lg bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-100"
+                            >
+                              <option value="member">Miembro</option>
+                              <option value="moderator">Moderador</option>
+                              <option value="admin">Admin</option>
+                            </select>
+                          )}
+
+                          <button
+                            onClick={() => handleRemoveMember(member.id, member.user_id)}
+                            disabled={removingMember === member.id}
+                            className={TRASH_BUTTON}
+                            title="Remover del canal"
+                          >
+                            <Pending on={removingMember === member.id}>
+                              <Trash2 className="w-4 h-4" />
+                            </Pending>
+                          </button>
+                        </div>
                       )}
                     </div>
                   )
-                }
+                })}
+              </ListMotion>
+            </SwapMotion>
 
-                return (
-                  <>
-                    {paginatedMembers.map((member) => {
-                      const isGroupCreator = member.user_id === group?.created_by
-                      
-                      // Get role badge color
-                      const getRoleBadge = (role: string) => {
-                        switch (role) {
-                          case 'admin':
-                            return 'bg-destructive/10 text-destructive'
-                          case 'moderator':
-                            return 'bg-primary/10 text-primary'
-                          default:
-                            return 'bg-muted text-foreground'
-                        }
-                      }
-
-                      return (
-                        <div
-                          key={member.id}
-                          className="flex items-center gap-3 p-3 bg-muted rounded-lg border border-border hover:border-input transition-colors"
-                        >
-                          {/* Avatar */}
-                          <div className="flex-shrink-0">
-                            <Link href={getPublicProfileHref(member.users.username, member.user_id)}>
-                              <MemberAvatar member={member} />
-                            </Link>
-                          </div>
-
-                          {/* User Info */}
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <Link
-                                href={getPublicProfileHref(member.users.username, member.user_id)}
-                                className="text-sm font-medium text-foreground truncate flex items-center gap-2 hover:text-primary transition-colors"
-                              >
-                                <span>{member.users.name || getMemberLabel(member)}</span>
-                                {changingRole === member.id && <LoadingSpinner size="sm" />}
-                              </Link>
-                              {isGroupCreator && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-up/10 text-up flex-shrink-0">
-                                  Creador
-                                </span>
-                              )}
-                              {!isGroupCreator && (
-                                <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium flex-shrink-0 ${getRoleBadge(member.role)}`}>
-                                  {member.role === 'admin' ? 'Admin' : member.role === 'moderator' ? 'Moderador' : 'Miembro'}
-                                </span>
-                              )}
-                            </div>
-                            <Link
-                              href={getPublicProfileHref(member.users.username, member.user_id)}
-                              className="text-xs text-muted-foreground truncate hover:text-primary transition-colors"
-                            >
-                              @{getMemberLabel(member)}
-                            </Link>
-                          </div>
-
-                          {/* Role Selector - Only for non-creators */}
-                          {!isGroupCreator && (
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                              {isCreator && (
-                                <select
-                                  value={member.role}
-                                  onChange={(e) => handleChangeRole(member.id, e.target.value as 'member' | 'moderator' | 'admin')}
-                                  disabled={saving}
-                                  className="px-3 py-1.5 text-sm border border-input rounded-lg bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
-                                >
-                                  <option value="member">Miembro</option>
-                                  <option value="moderator">Moderador</option>
-                                  <option value="admin">Admin</option>
-                                </select>
-                              )}
-
-                              <button
-                                onClick={() => handleRemoveMember(member.id, member.user_id)}
-                                disabled={removingMember === member.id}
-                                className="p-2 text-destructive hover:bg-destructive/10 rounded-lg transition-colors disabled:opacity-50"
-                                title="Remover del canal"
-                              >
-                                {removingMember === member.id ? (
-                                  <LoadingSpinner size="sm" />
-                                ) : (
-                                  <Trash2 className="w-4 h-4" />
-                                )}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-
-                    {/* Pagination */}
-                    {totalPages > 1 && (
-                      <div className="flex items-center justify-between pt-4 border-t border-border mt-4">
-                        <div className="text-sm text-muted-foreground">
-                          Mostrando {startIndex + 1}-{Math.min(endIndex, filteredMembers.length)} de {filteredMembers.length}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                            disabled={currentPage === 1}
-                            className="p-2 border border-input rounded-lg bg-card text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                          >
-                            <ChevronLeft className="w-4 h-4" />
-                          </button>
-                          <span className="text-sm text-foreground min-w-[80px] text-center">
-                            Página {currentPage} de {totalPages}
-                          </span>
-                          <button
-                            onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                            disabled={currentPage === totalPages}
-                            className="p-2 border border-input rounded-lg bg-card text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                          >
-                            <ChevronRight className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )
-              })()}
-            </div>
+            {/* Pagination */}
+            <Collapse open={totalPages > 1}>
+              <div className="pt-4">
+                <div className="flex items-center justify-between pt-4 border-t border-border">
+                  <div className="text-sm text-muted-foreground">
+                    Mostrando {startIndex + 1}-{Math.min(endIndex, filteredMembers.length)} de {filteredMembers.length}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setCurrentPage(Math.max(1, page - 1))}
+                      disabled={page === 1}
+                      className={PAGER_BUTTON}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="text-sm text-foreground min-w-[80px] text-center">
+                      Página {page} de {totalPages}
+                    </span>
+                    <button
+                      onClick={() => setCurrentPage(Math.min(totalPages, page + 1))}
+                      disabled={page === totalPages}
+                      className={PAGER_BUTTON}
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Collapse>
           </div>
         )}
+        </SwapMotion>
       </div>
-    </div>
+    </main>
   )
 }

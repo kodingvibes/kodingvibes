@@ -1,10 +1,12 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { Pending } from '@/components/motion/Pending'
 import { toast } from '@/lib/feedback'
 import { Link, useRouter } from '@/i18n/navigation'
+import { startNavigation } from '@/lib/motion'
 import { useState, useEffect } from 'react'
-import { Globe, Lock, Loader2 } from 'lucide-react'
+import { Globe, Lock } from 'lucide-react'
 import { validateString } from '@/lib/security/validation'
 import { refreshPublicList } from '@/lib/revalidate'
 import type { User } from '@supabase/supabase-js'
@@ -31,6 +33,7 @@ export default function CreateGroupPage() {
       const { data: { user: currentUser } } = await supabase.auth.getUser()
       if (!currentUser) {
         toast.error('Debes iniciar sesión para crear un canal')
+        startNavigation()
         router.push('/')
         return
       }
@@ -99,6 +102,7 @@ export default function CreateGroupPage() {
       if (error) {
         if (USER_FACING_ERROR_CODES.includes(error.code)) {
           toast.error(error.message)
+          setLoading(false)
           return
         }
         throw error
@@ -106,11 +110,12 @@ export default function CreateGroupPage() {
 
       window.dispatchEvent(new Event('kv:channels-changed'))
       await refreshPublicList('groups')
+      // El botón sigue a la espera hasta que se abre el canal: no se puede crear dos veces.
+      startNavigation()
       router.push(`/channel/${createdSlug}`)
     } catch (error) {
       console.error('Error creating channel:', error)
       toast.error('Error al crear el canal')
-    } finally {
       setLoading(false)
     }
   }
@@ -198,15 +203,16 @@ export default function CreateGroupPage() {
               <button
                 type="button"
                 onClick={() => setIsPublic(true)}
-                className={`p-4 border-2 rounded-xl text-left transition-all ${
-                  isPublic 
+                aria-pressed={isPublic}
+                className={`p-4 border-2 rounded-xl text-left transition duration-150 active:scale-[0.98] ${
+                  isPublic
                     ? 'border-primary bg-primary/5' 
                     : 'border-border hover:border-primary/50'
                 }`}
               >
                 <div className="flex items-center gap-2 mb-2">
-                  <Globe className={`h-5 w-5 ${isPublic ? 'text-primary' : 'text-muted-foreground'}`} />
-                  <span className={`font-medium ${isPublic ? 'text-primary' : 'text-foreground'}`}>
+                  <Globe className={`h-5 w-5 transition-colors ${isPublic ? 'text-primary' : 'text-muted-foreground'}`} />
+                  <span className={`font-medium transition-colors ${isPublic ? 'text-primary' : 'text-foreground'}`}>
                     Público
                   </span>
                 </div>
@@ -218,15 +224,16 @@ export default function CreateGroupPage() {
               <button
                 type="button"
                 onClick={() => setIsPublic(false)}
-                className={`p-4 border-2 rounded-xl text-left transition-all ${
-                  !isPublic 
+                aria-pressed={!isPublic}
+                className={`p-4 border-2 rounded-xl text-left transition duration-150 active:scale-[0.98] ${
+                  !isPublic
                     ? 'border-primary bg-primary/5' 
                     : 'border-border hover:border-primary/50'
                 }`}
               >
                 <div className="flex items-center gap-2 mb-2">
-                  <Lock className={`h-5 w-5 ${!isPublic ? 'text-primary' : 'text-muted-foreground'}`} />
-                  <span className={`font-medium ${!isPublic ? 'text-primary' : 'text-foreground'}`}>
+                  <Lock className={`h-5 w-5 transition-colors ${!isPublic ? 'text-primary' : 'text-muted-foreground'}`} />
+                  <span className={`font-medium transition-colors ${!isPublic ? 'text-primary' : 'text-foreground'}`}>
                     Privado
                   </span>
                 </div>
@@ -249,8 +256,7 @@ export default function CreateGroupPage() {
               disabled={loading || !name.trim() || !slug.trim() || !description.trim()}
               className="btn btn-primary"
             >
-              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {loading ? 'Creando...' : 'Crear canal'}
+              <Pending on={loading}>Crear canal</Pending>
             </button>
           </div>
         </form>

@@ -1,12 +1,16 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { ListMotion } from '@/components/motion/ListMotion'
+import { Pending } from '@/components/motion/Pending'
+import { Presence } from '@/components/motion/Presence'
 import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { toast } from '@/lib/feedback'
 import { Link, useRouter } from '@/i18n/navigation'
+import { startNavigation } from '@/lib/motion'
 import { useEffect, useState } from 'react'
-import { Check, X, Loader2, ArrowLeft, Clock, Shield, User as UserIcon } from 'lucide-react'
+import { Check, X, ArrowLeft, Clock, Shield, User as UserIcon } from 'lucide-react'
 import type { Tables } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
@@ -22,6 +26,7 @@ export default function GroupRequestsAdminPage() {
   const [userId, setUserId] = useState<string | null>(null)
   const [isAdmin, setIsAdmin] = useState(false)
   const [processingId, setProcessingId] = useState<string | null>(null)
+  const [processingAction, setProcessingAction] = useState<'approve' | 'reject' | null>(null)
   const [rejectionReason, setRejectionReason] = useState('')
   const [showRejectionModal, setShowRejectionModal] = useState<string | null>(null)
   const supabase = createClient()
@@ -31,6 +36,7 @@ export default function GroupRequestsAdminPage() {
       const { data: { user: currentUser } } = await supabase.auth.getUser()
       
       if (!currentUser) {
+        startNavigation()
         router.push('/')
         return
       }
@@ -46,6 +52,7 @@ export default function GroupRequestsAdminPage() {
 
       if (!userData?.is_admin) {
         toast.error('No tienes permisos para acceder a esta página')
+        startNavigation()
         router.push('/')
         return
       }
@@ -73,6 +80,7 @@ export default function GroupRequestsAdminPage() {
     if (!userId) return
     
     setProcessingId(requestId)
+    setProcessingAction('approve')
 
     try {
       const { error } = await supabase.rpc('approve_group_request', {
@@ -102,6 +110,7 @@ export default function GroupRequestsAdminPage() {
     }
 
     setProcessingId(requestId)
+    setProcessingAction('reject')
 
     try {
       const { error } = await supabase.rpc('reject_group_request', {
@@ -128,11 +137,18 @@ export default function GroupRequestsAdminPage() {
   if (loading) {
     return (
       <main className="min-h-screen bg-background">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="h-8 w-48 bg-muted rounded animate-pulse mb-8" />
+        <div aria-hidden className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="skeleton mb-6 h-6 w-36" />
+          <div className="mb-8 flex items-center gap-3">
+            <div className="skeleton h-12 w-12 rounded-xl" />
+            <div>
+              <div className="skeleton h-8 w-64" />
+              <div className="skeleton mt-1 h-5 w-56" />
+            </div>
+          </div>
           <div className="space-y-4">
             {[1, 2, 3].map(i => (
-              <div key={i} className="h-32 bg-muted rounded-xl animate-pulse" />
+              <div key={i} className="skeleton h-56 rounded-xl" />
             ))}
           </div>
         </div>
@@ -145,11 +161,11 @@ export default function GroupRequestsAdminPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background">
+    <main className="fade-in min-h-screen bg-background">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <Link 
           href="/" 
-          className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground mb-6"
+          className="inline-flex items-center gap-2 text-muted-foreground transition-colors hover:text-foreground mb-6"
         >
           <ArrowLeft className="h-4 w-4" />
           Volver al inicio
@@ -165,8 +181,9 @@ export default function GroupRequestsAdminPage() {
           </div>
         </div>
 
+        <ListMotion className="space-y-4">
         {requests.length === 0 ? (
-          <div className="bg-card border border-border rounded-xl p-12 text-center">
+          <div key="empty" className="bg-card border border-border rounded-xl p-12 text-center">
             <div className="w-16 h-16 bg-muted rounded-full flex items-center justify-center mx-auto mb-4">
               <Clock className="h-8 w-8 text-muted-foreground" />
             </div>
@@ -178,8 +195,7 @@ export default function GroupRequestsAdminPage() {
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
-            {requests.map((request) => (
+          requests.map((request) => (
               <div 
                 key={request.id} 
                 className="bg-card border border-border rounded-xl p-6"
@@ -225,12 +241,10 @@ export default function GroupRequestsAdminPage() {
                     disabled={processingId === request.id}
                     className="btn btn-primary"
                   >
-                    {processingId === request.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
+                    <Pending on={processingId === request.id && processingAction === 'approve'}>
                       <Check className="h-4 w-4" />
-                    )}
-                    Aprobar
+                      Aprobar
+                    </Pending>
                   </button>
                   <button
                     onClick={() => setShowRejectionModal(request.id)}
@@ -242,11 +256,12 @@ export default function GroupRequestsAdminPage() {
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
+          ))
         )}
+        </ListMotion>
 
         {/* Rejection Modal */}
+        <Presence>
         {showRejectionModal && (
           <Dialog
             title="Rechazar solicitud"
@@ -279,14 +294,15 @@ export default function GroupRequestsAdminPage() {
                 </button>
                 <button
                   onClick={() => handleReject(showRejectionModal)}
-                  disabled={!rejectionReason.trim()}
+                  disabled={!rejectionReason.trim() || processingId === showRejectionModal}
                   className="btn btn-danger"
                 >
-                  Confirmar rechazo
+                  <Pending on={processingId === showRejectionModal}>Confirmar rechazo</Pending>
                 </button>
               </div>
           </Dialog>
         )}
+        </Presence>
       </div>
     </main>
   )
