@@ -15,6 +15,7 @@ import { Collapse, Presence } from '@/components/motion/Presence'
 import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
 import { SwapMotion } from '@/components/motion/SwapMotion'
 import MarkdownContent, { preloadCodeBlock } from '@/components/MarkdownContent'
+import ImageHostWarning from '@/components/ImageHostWarning'
 import { validateString, validateFile, checkUserRateLimit } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
 import { getYouTubeThumbnailUrl, normalizeYouTubeUrl } from '@/lib/youtube'
@@ -607,6 +608,7 @@ Puedes usar Markdown:
                 />
               )}
             </AutoHeight>
+            <ImageHostWarning content={content} />
           </div>
 
           <div className="mb-6">
