@@ -220,7 +220,7 @@ export default function AdminDashboardPage() {
   }
 
   const handleUnbanUser = async (userId: string) => {
-    if (!(await confirmAction('¿Estás seguro de que quieres remover la suspensión de este usuario?'))) {
+    if (!(await confirmAction('¿Quitar la suspensión de este usuario?', 'Quitar suspensión'))) {
       return
     }
 
@@ -574,6 +574,7 @@ export default function AdminDashboardPage() {
         {showNotesModal && (
           <Dialog
             title="Resolver petición"
+            dismissible={false}
             onClose={() => {
               setShowNotesModal(null)
               setAdminNotes('')
@@ -621,6 +622,7 @@ export default function AdminDashboardPage() {
         {showBanModal && (
           <Dialog
             title="Suspender usuario"
+            dismissible={false}
             onClose={() => {
               setShowBanModal(false)
               setBanUserId(null)

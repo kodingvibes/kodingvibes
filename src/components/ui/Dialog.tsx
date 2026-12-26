@@ -8,6 +8,8 @@ interface DialogProps {
   title: string
   onClose: () => void
   size?: 'sm' | 'lg'
+  /** En formularios, `false`: un toque fuera o Escape no debe borrar lo escrito. */
+  dismissible?: boolean
   children: React.ReactNode
 }
 
@@ -16,10 +18,12 @@ interface DialogProps {
  * devuelve el foco a quien lo abrió. No usa <dialog>: falta en navegadores que
  * .browserslistrc todavía soporta.
  */
-export function Dialog({ title, onClose, size = 'sm', children }: DialogProps) {
+export function Dialog({ title, onClose, size = 'sm', dismissible = true, children }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const dismissibleRef = useRef(dismissible)
+  dismissibleRef.current = dismissible
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
@@ -30,7 +34,7 @@ export function Dialog({ title, onClose, size = 'sm', children }: DialogProps) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onCloseRef.current()
+        if (dismissibleRef.current) onCloseRef.current()
         return
       }
       if (event.key !== 'Tab' || !panel) return
@@ -57,9 +61,9 @@ export function Dialog({ title, onClose, size = 'sm', children }: DialogProps) {
 
   return (
     <div
-      className="fade-in fixed inset-0 z-[200] flex items-end justify-center bg-black/50 p-4 sm:items-center"
+      className="fade-in fixed left-0 top-0 z-[200] flex h-full w-full items-end justify-center bg-black/50 p-4 sm:items-center"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (dismissible && event.target === event.currentTarget) onClose()
       }}
     >
       <div

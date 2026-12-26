@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/client'
 import { User } from '@supabase/supabase-js'
 import { Link, usePathname, useRouter } from '@/i18n/navigation'
 import { useCallback, useEffect, useState, useRef } from 'react'
-import { Plus, Sun, Moon, LogOut, Settings, Hash, Crown, Menu, X, FileText, MessageCircle } from 'lucide-react'
+import { Plus, Sun, Moon, LogOut, Settings, Hash, Crown, Menu, X, FileText, MessageCircle, User as UserIcon } from 'lucide-react'
 import { useTheme } from '@/providers/theme-provider'
 import { LogoFull } from '@/components/icons/Logo'
 import { NotificationBell } from '@/components/NotificationBell'
@@ -33,7 +33,7 @@ interface GroupMembership {
   } | null
 }
 
-const READING_PAGES = /^\/($|channels$|(channel|post)\/[^/]+$)/
+const READING_PAGES = /^\/($|channels$|post\/[^/]+$)/
 
 export default function Header() {
   const t = useTranslations('nav')
@@ -297,7 +297,7 @@ export default function Header() {
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4 sm:px-6 lg:px-8">
           <button
             onClick={() => setIsMobileMenuOpen(true)}
-            className="icon-btn -ml-2 md:hidden"
+            className="icon-btn -ml-2 flex-shrink-0 md:hidden"
             aria-label="Abrir menú"
             aria-expanded={isMobileMenuOpen}
           >
@@ -353,8 +353,9 @@ export default function Header() {
                 )}
               </div>
             ) : (
-              <button onClick={handleLogin} className="btn btn-primary">
-                {t('login')}
+              <button onClick={handleLogin} aria-label={t('login')} className="btn btn-primary px-3 sm:px-4">
+                <UserIcon className="h-4 w-4 sm:hidden" aria-hidden />
+                <span className="hidden sm:inline">{t('login')}</span>
               </button>
             )}
           </div>
@@ -388,7 +389,8 @@ export default function Header() {
         </div>
       </div>
 
-      {/* Solo donde se lee: en los formularios taparía campos y botones. */}
+      {/* Solo donde se lee: en los formularios taparía campos, y cada canal ya
+          tiene su propio botón, que publica en él. */}
       {user && READING_PAGES.test(pathname) && (
         <Link
           href="/submit"

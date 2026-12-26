@@ -250,6 +250,7 @@ export default function GroupRequestsAdminPage() {
         {showRejectionModal && (
           <Dialog
             title="Rechazar solicitud"
+            dismissible={false}
             onClose={() => {
               setShowRejectionModal(null)
               setRejectionReason('')

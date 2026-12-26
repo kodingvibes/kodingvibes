@@ -1,5 +1,6 @@
 'use client'
 
+import { createPortal } from 'react-dom'
 import { useLinkStatus } from 'next/link'
 
 /**
@@ -9,5 +10,6 @@ import { useLinkStatus } from 'next/link'
  */
 export function NavPending() {
   const { pending } = useLinkStatus()
-  return pending ? <span aria-hidden className="nav-progress" /> : null
+  // En <body>: dentro del enlace, su z-index quedaría bajo la cabecera fija.
+  return pending ? createPortal(<span aria-hidden className="nav-progress" />, document.body) : null
 }

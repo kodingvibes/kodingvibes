@@ -57,10 +57,12 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+    overflow-wrap: break-word;
     font-family: var(--font-body), system-ui, -apple-system, sans-serif;
   }
   h1, h2, h3 {
     text-wrap: balance;
+    overflow-wrap: anywhere;
   }
   :focus-visible {
     outline: 2px solid rgb(var(--ring));
@@ -78,6 +80,15 @@
   }
   .btn:active:not(:disabled) {
     transform: scale(0.97);
+  }
+  /* Botones de subir archivo: el foco lo tiene un input oculto. */
+  label.btn {
+    @apply relative cursor-pointer;
+  }
+  label.btn:focus-within,
+  .peer:focus-visible + label.btn {
+    outline: 2px solid rgb(var(--ring));
+    outline-offset: 2px;
   }
   .btn:disabled {
     @apply opacity-50 cursor-not-allowed;

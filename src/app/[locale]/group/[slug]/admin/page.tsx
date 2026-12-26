@@ -439,7 +439,7 @@ export default function GroupAdminPage() {
   }
 
   const handleDeleteTag = async (tagId: string) => {
-    if (!(await confirmAction('¿Estás seguro de que quieres eliminar este tag?'))) {
+    if (!(await confirmAction('¿Eliminar este tag?'))) {
       return
     }
 
@@ -559,7 +559,7 @@ export default function GroupAdminPage() {
       return
     }
 
-    if (!(await confirmAction(`¿Estás seguro de que quieres remover a ${getMemberLabel(member)} del canal?`))) {
+    if (!(await confirmAction(`¿Quitar a ${getMemberLabel(member)} del canal?`, 'Quitar'))) {
       return
     }
 

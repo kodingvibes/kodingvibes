@@ -509,10 +509,10 @@ export default function GroupPage() {
       <div className="pt-6 sm:px-6">
         {activeTab === 'posts' && (!canViewContent ? privateNotice : (
           <>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <SortTabs sort={sortBy} onChange={handleSortChange} />
               {isMember && (
-                <Link href={`/submit?channel=${group.id}`} className="btn btn-primary hidden sm:inline-flex">
+                <Link href={`/submit?channel=${group.id}`} className="btn btn-primary">
                   <Plus className="h-4 w-4" />
                   Publicar aquí
                 </Link>

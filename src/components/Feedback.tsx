@@ -36,7 +36,7 @@ export function Feedback() {
         role="region"
         aria-label="Avisos"
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-4 bottom-4 z-[250] flex flex-col items-center gap-2 sm:left-auto sm:right-6 sm:bottom-6 sm:items-end"
+        className="pointer-events-none fixed inset-x-4 top-4 z-[250] flex flex-col items-center gap-2 sm:left-auto sm:right-6 sm:top-auto sm:bottom-6 sm:items-end"
       >
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} onDismiss={dismiss} />

@@ -99,7 +99,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
   }
 
   return (
-    <Dialog title="Crear evento" size="lg" onClose={onClose}>
+    <Dialog title="Crear evento" size="lg" dismissible={false} onClose={onClose}>
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {error && (
             <div className="bg-destructive/10 border border-destructive/30 text-destructive px-4 py-3 rounded-lg">
