@@ -2,7 +2,11 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Bell, Check } from 'lucide-react';
+import { ListMotion } from '@/components/motion/ListMotion';
+import { Collapse, Presence } from '@/components/motion/Presence';
 import { NotificationRow } from '@/components/NotificationRow';
+import { toast } from '@/lib/feedback';
+import { startNavigation } from '@/lib/motion';
 import { notificationHref } from '@/lib/notification-meta';
 import { Link, useRouter } from '@/i18n/navigation';
 import { useNotifications, useNotificationPermission } from '@/hooks/useNotifications';
@@ -46,15 +50,26 @@ export function NotificationBell() {
     };
   }, [isOpen]);
 
-  const handleNotificationClick = async (notification: Notification) => {
-    if (!notification.is_read) {
-      await markAsRead(notification.id);
-    }
-    
-    const href = notificationHref(notification);
-    if (href) router.push(href);
+  const handleNotificationClick = (notification: Notification) => {
     setIsOpen(false);
+    if (!notification.is_read) void markAsRead(notification.id);
+
+    const href = notificationHref(notification);
+    if (!href) return;
+    startNavigation(href);
+    router.push(href);
   };
+
+  const handlePermission = async () => {
+    if (await requestPermission()) toast.success('Te avisaremos también en el navegador');
+    else toast.error('El navegador tiene bloqueados los avisos de este sitio');
+  };
+
+  // La insignia solo rebota cuando llega algo nuevo, no al ir leyendo.
+  const [badge, setBadge] = useState({ count: unreadCount, bumps: 0 });
+  if (badge.count !== unreadCount) {
+    setBadge({ count: unreadCount, bumps: badge.bumps + (unreadCount > badge.count ? 1 : 0) });
+  }
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -70,18 +85,17 @@ export function NotificationBell() {
         aria-expanded={isOpen}
       >
         <Bell className="h-5 w-5" />
-        {unreadCount > 0 && (
-          // La clave repite la animación cada vez que llega una nueva.
+        <Presence>{unreadCount > 0 && (
           <span
-            key={unreadCount}
+            key={badge.bumps}
             className="vote-pop absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] font-bold text-primary-foreground"
           >
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
-        )}
+        )}</Presence>
       </button>
 
-      {isOpen && (
+      <Presence>{isOpen && (
         <div className="menu fixed inset-x-4 top-[4.5rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
           <div className="flex items-center justify-between gap-2 px-3 py-1.5">
             <h2 className="font-semibold">Notificaciones</h2>
@@ -103,7 +117,7 @@ export function NotificationBell() {
                 Aquí verás los votos y las respuestas a lo que publiques.
               </p>
             ) : (
-              <ul>
+              <ListMotion as="ul" layer={60}>
                 {notifications.map((notification) => (
                   <NotificationRow
                     key={notification.id}
@@ -113,23 +127,23 @@ export function NotificationBell() {
                     onDelete={deleteNotification}
                   />
                 ))}
-              </ul>
+              </ListMotion>
             )}
           </div>
 
-          {permission !== 'granted' && (
-            <button onClick={requestPermission} className="menu-item mt-1 text-muted-foreground">
+          <Collapse open={permission !== 'granted'}>
+            <button onClick={handlePermission} className="menu-item mt-1 text-muted-foreground">
               <Bell className="h-4 w-4" />
               Avisarme también en el navegador
             </button>
-          )}
+          </Collapse>
           {notifications.length > 0 && (
             <Link href="/notifications" className="menu-item font-semibold" onClick={() => setIsOpen(false)}>
               Ver todas
             </Link>
           )}
         </div>
-      )}
+      )}</Presence>
     </div>
   );
 }

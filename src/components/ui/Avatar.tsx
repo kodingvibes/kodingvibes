@@ -9,7 +9,7 @@ export function UserAvatar({ name, src, size = 24 }: { name: string; src?: strin
         alt=""
         width={size}
         height={size}
-        className="flex-shrink-0 rounded-full object-cover"
+        className="flex-shrink-0 rounded-full bg-muted object-cover"
         style={{ width: size, height: size }}
       />
     )

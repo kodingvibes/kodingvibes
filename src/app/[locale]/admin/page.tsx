@@ -1,10 +1,16 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { ListMotion } from '@/components/motion/ListMotion'
+import { Pending } from '@/components/motion/Pending'
+import { Collapse, Presence } from '@/components/motion/Presence'
+import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
+import { SwapMotion } from '@/components/motion/SwapMotion'
 import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { confirmAction, toast } from '@/lib/feedback'
 import { Link, useRouter } from '@/i18n/navigation'
+import { startNavigation } from '@/lib/motion'
 import { useEffect, useState, useCallback } from 'react'
 import { 
   Shield, AlertTriangle, Check, X, Ban, Clock, 
@@ -41,6 +47,7 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [isAdmin, setIsAdmin] = useState(false)
   const [processingId, setProcessingId] = useState<string | null>(null)
+  const [processingAction, setProcessingAction] = useState<'approve' | 'reject' | null>(null)
   const [activeTab, setActiveTab] = useState<'moderation' | 'bans' | 'users'>('moderation')
   const [adminNotes, setAdminNotes] = useState('')
   const [showNotesModal, setShowNotesModal] = useState<string | null>(null)
@@ -55,6 +62,7 @@ export default function AdminDashboardPage() {
   // User search
   const [userSearch, setUserSearch] = useState('')
   const [searchResults, setSearchResults] = useState<UserSearch[] | null>(null)
+  const [searchCount, setSearchCount] = useState(0)
   const [searching, setSearching] = useState(false)
   
   const supabase = createClient()
@@ -92,6 +100,7 @@ export default function AdminDashboardPage() {
       const { data: { user } } = await supabase.auth.getUser()
       
       if (!user) {
+        startNavigation()
         router.push('/')
         return
       }
@@ -105,6 +114,7 @@ export default function AdminDashboardPage() {
 
       if (!userData?.is_admin) {
         toast.error('No tienes permisos para acceder a esta página')
+        startNavigation()
         router.push('/')
         return
       }
@@ -119,6 +129,7 @@ export default function AdminDashboardPage() {
 
   const handleApproveModeration = async (requestId: string) => {
     setProcessingId(requestId)
+    setProcessingAction('approve')
 
     try {
       const { data: { user } } = await supabase.auth.getUser()
@@ -151,6 +162,7 @@ export default function AdminDashboardPage() {
     }
 
     setProcessingId(requestId)
+    setProcessingAction('reject')
 
     try {
       const { data: { user } } = await supabase.auth.getUser()
@@ -257,6 +269,7 @@ export default function AdminDashboardPage() {
 
       if (error) throw error
       setSearchResults(data || [])
+      setSearchCount((count) => count + 1)
     } catch (error) {
       console.error('Error:', error)
       toast.error(getDbErrorMessage(error, 'Error al buscar usuarios'))
@@ -282,25 +295,38 @@ export default function AdminDashboardPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Cargando...</p>
+      <main className="min-h-screen bg-background">
+        <p role="status" className="sr-only">Cargando...</p>
+        <div aria-hidden className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="mb-8">
+            <div className="skeleton mb-4 h-5 w-36" />
+            <div className="skeleton h-9 w-80 max-w-full" />
+            <div className="skeleton mt-1 h-6 w-72 max-w-full" />
+          </div>
+          <div className="mb-6 flex gap-2 border-b border-border px-4 py-3">
+            <div className="skeleton h-[22px] w-28" />
+            <div className="skeleton ml-6 h-[22px] w-32" />
+            <div className="skeleton ml-6 h-[22px] w-20" />
+          </div>
+          <div className="space-y-4">
+            <div className="skeleton h-64" />
+            <div className="skeleton h-64" />
+          </div>
         </div>
-      </div>
+      </main>
     )
   }
 
   if (!isAdmin) return null
 
   return (
-    <main className="min-h-screen bg-background">
+    <main className="fade-in min-h-screen bg-background">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="mb-8">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4"
+            className="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
             Volver al inicio
@@ -317,34 +343,42 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-2 mb-6 border-b border-border">
+        <div className="relative flex items-center gap-2 mb-6 border-b border-border">
+          <SlidingIndicator className="border-b-2 border-primary" />
           <button
             onClick={() => setActiveTab('moderation')}
-            className={`flex items-center gap-2 px-4 py-3 font-medium text-sm border-b-2 transition-colors ${
+            aria-pressed={activeTab === 'moderation'}
+            className={`relative flex items-center gap-2 px-4 py-3 font-medium text-sm border-b-2 transition-colors ${
               activeTab === 'moderation'
-                ? 'border-primary text-primary'
+                ? 'indicated border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             <AlertTriangle className="h-4 w-4" />
-            Peticiones ({moderationRequests.length})
+            <span>
+              Peticiones (<SwapMotion as="span" id={String(moderationRequests.length)} className="inline-block">{moderationRequests.length}</SwapMotion>)
+            </span>
           </button>
           <button
             onClick={() => setActiveTab('bans')}
-            className={`flex items-center gap-2 px-4 py-3 font-medium text-sm border-b-2 transition-colors ${
+            aria-pressed={activeTab === 'bans'}
+            className={`relative flex items-center gap-2 px-4 py-3 font-medium text-sm border-b-2 transition-colors ${
               activeTab === 'bans'
-                ? 'border-primary text-primary'
+                ? 'indicated border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             <Ban className="h-4 w-4" />
-            Suspensiones ({activeBans.length})
+            <span>
+              Suspensiones (<SwapMotion as="span" id={String(activeBans.length)} className="inline-block">{activeBans.length}</SwapMotion>)
+            </span>
           </button>
           <button
             onClick={() => setActiveTab('users')}
-            className={`flex items-center gap-2 px-4 py-3 font-medium text-sm border-b-2 transition-colors ${
+            aria-pressed={activeTab === 'users'}
+            className={`relative flex items-center gap-2 px-4 py-3 font-medium text-sm border-b-2 transition-colors ${
               activeTab === 'users'
-                ? 'border-primary text-primary'
+                ? 'indicated border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
@@ -353,11 +387,12 @@ export default function AdminDashboardPage() {
           </button>
         </div>
 
+        <SwapMotion id={activeTab} className="min-h-[60vh]">
         {/* Moderation Requests Tab */}
         {activeTab === 'moderation' && (
-          <div className="space-y-4">
+          <ListMotion className="space-y-4">
             {moderationRequests.length === 0 ? (
-              <div className="text-center py-12 bg-card border border-border rounded-xl">
+              <div key="empty" className="text-center py-12 bg-card border border-border rounded-xl">
                 <Check className="w-12 h-12 text-success mx-auto mb-4" />
                 <p className="text-lg font-medium text-foreground">No hay peticiones pendientes</p>
                 <p className="text-sm text-muted-foreground mt-1">
@@ -368,7 +403,7 @@ export default function AdminDashboardPage() {
               moderationRequests.map((request) => (
                 <div
                   key={request.id}
-                  className="bg-card border border-border rounded-xl p-6 hover:border-primary/50 transition-all"
+                  className="bg-card border border-border rounded-xl p-6 hover:border-primary/50 transition-colors"
                 >
                   <div className="flex items-start justify-between mb-4">
                     <div className="flex-1">
@@ -426,14 +461,14 @@ export default function AdminDashboardPage() {
                 </div>
               ))
             )}
-          </div>
+          </ListMotion>
         )}
 
         {/* Bans Tab */}
         {activeTab === 'bans' && (
-          <div className="space-y-4">
+          <ListMotion className="space-y-4">
             {activeBans.length === 0 ? (
-              <div className="text-center py-12 bg-card border border-border rounded-xl">
+              <div key="empty" className="text-center py-12 bg-card border border-border rounded-xl">
                 <Ban className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
                 <p className="text-lg font-medium text-foreground">No hay suspensiones activas</p>
               </div>
@@ -481,13 +516,15 @@ export default function AdminDashboardPage() {
                     className="btn btn-primary w-full"
                     disabled={processingId === ban.user_id}
                   >
-                    <Check className="w-4 h-4" />
-                    Quitar suspensión
+                    <Pending on={processingId === ban.user_id}>
+                      <Check className="w-4 h-4" />
+                      Quitar suspensión
+                    </Pending>
                   </button>
                 </div>
               ))
             )}
-          </div>
+          </ListMotion>
         )}
 
         {/* Users Tab */}
@@ -510,13 +547,19 @@ export default function AdminDashboardPage() {
                   disabled={searching}
                   className="btn btn-primary"
                 >
-                  <Search className="w-4 h-4" />
-                  Buscar
+                  <Pending on={searching}>
+                    <Search className="w-4 h-4" />
+                    Buscar
+                  </Pending>
                 </button>
               </div>
             </div>
 
             {/* Results */}
+            <SwapMotion
+              id={String(searchCount)}
+              className={`transition-opacity duration-150 ${searching ? 'opacity-50' : ''}`}
+            >
             {searchResults?.length === 0 && (
               <p className="text-center py-8 text-muted-foreground">Sin resultados</p>
             )}
@@ -567,10 +610,14 @@ export default function AdminDashboardPage() {
                 ))}
               </div>
             )}
+            </SwapMotion>
           </div>
         )}
 
+        </SwapMotion>
+
         {/* Notes Modal */}
+        <Presence>
         {showNotesModal && (
           <Dialog
             title="Resolver petición"
@@ -596,14 +643,18 @@ export default function AdminDashboardPage() {
                   disabled={processingId === showNotesModal}
                   className="btn btn-primary flex-1"
                 >
-                  Aprobar
+                  <Pending on={processingId === showNotesModal && processingAction === 'approve'}>
+                    Aprobar
+                  </Pending>
                 </button>
                 <button
                   onClick={() => handleRejectModeration(showNotesModal)}
                   disabled={processingId === showNotesModal}
                   className="btn btn-danger flex-1"
                 >
-                  Rechazar
+                  <Pending on={processingId === showNotesModal && processingAction === 'reject'}>
+                    Rechazar
+                  </Pending>
                 </button>
                 <button
                   onClick={() => {
@@ -617,8 +668,10 @@ export default function AdminDashboardPage() {
               </div>
           </Dialog>
         )}
+        </Presence>
 
         {/* Ban Modal */}
+        <Presence>
         {showBanModal && (
           <Dialog
             title="Suspender usuario"
@@ -630,7 +683,7 @@ export default function AdminDashboardPage() {
               setBanType('temporary')
             }}
           >
-              <div className="mb-4 mt-4 space-y-4">
+              <div className="mb-4 mt-4">
                 <div>
                   <label className="block text-sm font-medium text-foreground mb-2">
                     Tipo de suspensión
@@ -638,6 +691,7 @@ export default function AdminDashboardPage() {
                   <div className="flex gap-2">
                     <button
                       onClick={() => setBanType('temporary')}
+                      aria-pressed={banType === 'temporary'}
                       className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
                         banType === 'temporary'
                           ? 'bg-up text-white dark:text-background'
@@ -648,6 +702,7 @@ export default function AdminDashboardPage() {
                     </button>
                     <button
                       onClick={() => setBanType('permanent')}
+                      aria-pressed={banType === 'permanent'}
                       className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
                         banType === 'permanent'
                           ? 'bg-destructive text-white dark:text-background'
@@ -659,8 +714,8 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                {banType === 'temporary' && (
-                  <div>
+                <Collapse open={banType === 'temporary'}>
+                  <div className="pt-4">
                     <label className="block text-sm font-medium text-foreground mb-2">
                       Duración (días)
                     </label>
@@ -676,9 +731,9 @@ export default function AdminDashboardPage() {
                       <option value="30">30 días</option>
                     </select>
                   </div>
-                )}
+                </Collapse>
 
-                <div>
+                <div className="mt-4">
                   <label className="block text-sm font-medium text-foreground mb-2">
                     Motivo *
                   </label>
@@ -698,7 +753,7 @@ export default function AdminDashboardPage() {
                   disabled={processingId === banUserId}
                   className="btn btn-danger flex-1"
                 >
-                  Suspender
+                  <Pending on={processingId === banUserId}>Suspender</Pending>
                 </button>
                 <button
                   onClick={() => {
@@ -714,6 +769,7 @@ export default function AdminDashboardPage() {
               </div>
           </Dialog>
         )}
+        </Presence>
       </div>
     </main>
   )

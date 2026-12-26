@@ -3,12 +3,18 @@
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { toast } from '@/lib/feedback'
+import { startNavigation } from '@/lib/motion'
 import { refreshPublicList } from '@/lib/revalidate'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { ImageIcon, X, Eye, Code, Youtube, Link as LinkIcon, HelpCircle } from 'lucide-react'
-import Image from 'next/image'
-import MarkdownContent from '@/components/MarkdownContent'
+import { AutoHeight } from '@/components/motion/AutoHeight'
+import { FadeImage } from '@/components/motion/FadeImage'
+import { Pending } from '@/components/motion/Pending'
+import { Collapse, Presence } from '@/components/motion/Presence'
+import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
+import { SwapMotion } from '@/components/motion/SwapMotion'
+import MarkdownContent, { preloadCodeBlock } from '@/components/MarkdownContent'
 import { validateString, validateFile, checkUserRateLimit } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
 import { getYouTubeThumbnailUrl, normalizeYouTubeUrl } from '@/lib/youtube'
@@ -39,7 +45,9 @@ export default function SubmitPage() {
   const [tags, setTags] = useState<string[]>([])
   const [image, setImage] = useState<File | null>(null)
   const [imagePreview, setImagePreview] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [preparingImage, setPreparingImage] = useState(false)
+  const [pendingAction, setPendingAction] = useState<'draft' | 'published' | null>(null)
+  const loading = pendingAction !== null
   const [showPreview, setShowPreview] = useState(false)
   const [showMarkdownHelp, setShowMarkdownHelp] = useState(false)
   const [editMode, setEditMode] = useState(true)
@@ -223,11 +231,13 @@ export default function SubmitPage() {
             return
           }
 
+          setPreparingImage(true)
           const compressedFile = await compressImage(file)
           setImage(compressedFile)
           const reader = new FileReader()
           reader.onloadend = () => {
             setImagePreview(reader.result as string)
+            setPreparingImage(false)
           }
           reader.readAsDataURL(compressedFile)
         }
@@ -256,11 +266,13 @@ export default function SubmitPage() {
         return
       }
 
+      setPreparingImage(true)
       const compressedFile = await compressImage(file)
       setImage(compressedFile)
       const reader = new FileReader()
       reader.onloadend = () => {
         setImagePreview(reader.result as string)
+        setPreparingImage(false)
       }
       reader.readAsDataURL(compressedFile)
     }
@@ -363,7 +375,8 @@ export default function SubmitPage() {
       validatedContent = contentValidation.sanitized || content
     }
 
-    setLoading(true)
+    setPendingAction(postStatus)
+    let leaving = false
 
     try {
       const { data: { user } } = await supabase.auth.getUser()
@@ -382,7 +395,6 @@ export default function SubmitPage() {
       if (image) {
         imageUrl = await uploadImage(image)
         if (!imageUrl) {
-          setLoading(false)
           return
         }
       } else if (youtubeThumbnail && !image) {
@@ -428,20 +440,25 @@ export default function SubmitPage() {
       }
 
       const post = postResponse.data
+      leaving = true
 
       if (postStatus === 'draft') {
+        startNavigation()
         router.push(`/drafts`)
       } else {
         await refreshPublicList('posts')
         const ogUrl = `https://www.kodingvibes.com/api/og?id=${post.id}&v=5`
         fetch(ogUrl, { method: 'GET', mode: 'no-cors' }).catch(() => {})
+        startNavigation()
         router.push(`/post/${post.id}`)
       }
     } catch (error) {
       console.error('Error creating post:', error)
+      leaving = false
       toast.error(getDbErrorMessage(error, 'Error al crear el post'))
     } finally {
-      setLoading(false)
+      // Si ya se va a otra página, el botón sigue a la espera hasta que cambie.
+      if (!leaving) setPendingAction(null)
     }
   }
 
@@ -451,23 +468,25 @@ export default function SubmitPage() {
         <h1 className="font-display mb-6 text-2xl font-semibold">Escribir un post</h1>
 
         <form onSubmit={handleSubmit} className="bg-card border border-border rounded-xl p-6">
-          {loadingGroups ? (
-            <div className="space-y-2">
-              <div className="h-4 bg-muted rounded animate-pulse w-24"></div>
-              <div className="h-10 bg-muted rounded-lg animate-pulse"></div>
-            </div>
-          ) : (
-            <ChannelSelector
-              groups={groups}
-              selectedGroupId={selectedGroupId}
-              onSelect={(groupId) => {
-                if (groupId !== selectedGroupId) setTags([])
-                setSelectedGroupId(groupId)
-              }}
-              disabled={loading}
-              error={postPermissionError}
-            />
-          )}
+          <AutoHeight id={loadingGroups ? 'loading' : 'ready'}>
+            {loadingGroups ? (
+              <div className="mb-5" aria-busy="true">
+                <div className="skeleton mb-3 h-5 w-24" />
+                <div className="skeleton h-[54px]" />
+              </div>
+            ) : (
+              <ChannelSelector
+                groups={groups}
+                selectedGroupId={selectedGroupId}
+                onSelect={(groupId) => {
+                  if (groupId !== selectedGroupId) setTags([])
+                  setSelectedGroupId(groupId)
+                }}
+                disabled={loading}
+                error={postPermissionError}
+              />
+            )}
+          </AutoHeight>
 
           <div className="mb-5">
             <label htmlFor="title" className="block text-sm font-medium text-foreground mb-2">
@@ -494,86 +513,100 @@ export default function SubmitPage() {
                 <button
                   type="button"
                   onClick={() => setShowMarkdownHelp(!showMarkdownHelp)}
+                  aria-expanded={showMarkdownHelp}
                   className="text-xs text-primary hover:underline flex items-center gap-1"
                 >
                   <HelpCircle className="h-3 w-3" />
-                  {showMarkdownHelp ? 'Ocultar ayuda' : 'Usar Markdown'}
+                  <SwapMotion as="span" id={showMarkdownHelp ? 'hide' : 'show'}>
+                    {showMarkdownHelp ? 'Ocultar ayuda' : 'Usar Markdown'}
+                  </SwapMotion>
                 </button>
-                <div className="flex items-center gap-1 border border-input rounded-lg overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditMode(true)
-                      setShowPreview(false)
-                    }}
-                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
-                      editMode && !showPreview
-                        ? 'bg-primary text-primary-foreground'
-                        : 'hover:bg-muted'
-                    }`}
-                  >
-                    <Code className="h-3 w-3" />
-                    Editar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditMode(false)
-                      setShowPreview(true)
-                    }}
-                    className={`whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
-                      showPreview && !editMode
-                        ? 'bg-primary text-primary-foreground'
-                        : 'hover:bg-muted'
-                    }`}
-                  >
-                    <Eye className="h-3 w-3" />
-                    Vista previa
-                  </button>
+                <div className="border border-input rounded-lg overflow-hidden">
+                  <div className="relative flex items-center gap-1">
+                    <SlidingIndicator className="bg-primary" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(true)
+                        setShowPreview(false)
+                      }}
+                      aria-pressed={editMode && !showPreview}
+                      className={`relative whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
+                        editMode && !showPreview
+                          ? 'indicated bg-primary text-primary-foreground'
+                          : 'hover:bg-muted'
+                      }`}
+                    >
+                      <Code className="h-3 w-3" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(false)
+                        setShowPreview(true)
+                      }}
+                      onPointerEnter={preloadCodeBlock}
+                      onFocus={preloadCodeBlock}
+                      aria-pressed={showPreview && !editMode}
+                      className={`relative whitespace-nowrap px-3 py-1.5 text-xs flex items-center gap-1 transition-colors ${
+                        showPreview && !editMode
+                          ? 'indicated bg-primary text-primary-foreground'
+                          : 'hover:bg-muted'
+                      }`}
+                    >
+                      <Eye className="h-3 w-3" />
+                      Vista previa
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {showMarkdownHelp && (
-              <div className="mb-3 bg-muted/50 rounded-lg p-3 text-xs">
-                <p className="font-medium text-foreground mb-2">Sintaxis Markdown:</p>
-                <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                  <div><code className="bg-background px-1 rounded">**texto**</code> negrita</div>
-                  <div><code className="bg-background px-1 rounded">*texto*</code> cursiva</div>
-                  <div><code className="bg-background px-1 rounded">`código`</code> código inline</div>
-                  <div><code className="bg-background px-1 rounded">```código```</code> bloque</div>
-                  <div><code className="bg-background px-1 rounded">[texto](url)</code> enlace</div>
-                  <div><code className="bg-background px-1 rounded">- item</code> lista</div>
-                  <div><code className="bg-background px-1 rounded"># título</code> título</div>
-                  <div><code className="bg-background px-1 rounded">&gt; quote</code> cita</div>
+            <Collapse open={showMarkdownHelp}>
+              <div className="pb-3">
+                <div className="bg-muted/50 rounded-lg p-3 text-xs">
+                  <p className="font-medium text-foreground mb-2">Sintaxis Markdown:</p>
+                  <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                    <div><code className="bg-background px-1 rounded">**texto**</code> negrita</div>
+                    <div><code className="bg-background px-1 rounded">*texto*</code> cursiva</div>
+                    <div><code className="bg-background px-1 rounded">`código`</code> código inline</div>
+                    <div><code className="bg-background px-1 rounded">```código```</code> bloque</div>
+                    <div><code className="bg-background px-1 rounded">[texto](url)</code> enlace</div>
+                    <div><code className="bg-background px-1 rounded">- item</code> lista</div>
+                    <div><code className="bg-background px-1 rounded"># título</code> título</div>
+                    <div><code className="bg-background px-1 rounded">&gt; quote</code> cita</div>
+                  </div>
                 </div>
               </div>
-            )}
+            </Collapse>
 
-            {showPreview ? (
-              <div className="w-full min-h-[150px] p-3 bg-muted border border-input rounded-lg">
-                {content ? (
-                  <MarkdownContent content={content} />
-                ) : (
-                  <p className="text-muted-foreground text-sm italic">Sin contenido...</p>
-                )}
-              </div>
-            ) : (
-              <textarea
-                id="content"
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder={`Comparte tus ideas, código o experiencias...
+            <AutoHeight id={showPreview ? 'preview' : 'edit'}>
+              {showPreview ? (
+                <div className="w-full min-h-[150px] p-3 bg-muted border border-input rounded-lg">
+                  {content ? (
+                    <MarkdownContent content={content} />
+                  ) : (
+                    <p className="text-muted-foreground text-sm italic">Sin contenido...</p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  id="content"
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  placeholder={`Comparte tus ideas, código o experiencias...
 
 Puedes usar Markdown:
 - **negrita**
 - *cursiva*
 - \`código\`
 - [links](https://ejemplo.com)`}
-                className="field resize-none font-mono text-sm"
-                rows={8}
-              />
-            )}
+                  className="field resize-none font-mono text-sm"
+                  rows={8}
+                />
+              )}
+            </AutoHeight>
           </div>
 
           <div className="mb-6">
@@ -582,47 +615,66 @@ Puedes usar Markdown:
               <span className="text-xs text-muted-foreground font-normal ml-2">(También puedes pegar imagen con Ctrl+V)</span>
             </label>
 
-            {imagePreview ? (
-              <div className="relative inline-block">
-                <Image
-                  src={imagePreview}
-                  alt="Preview"
-                  width={300}
-                  height={200}
-                  className="rounded-xl object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    removeImage()
-                    if (youtubeThumbnail) {
-                      setImagePreview(youtubeThumbnail)
-                      setImage(null)
-                    }
-                  }}
-                  aria-label="Quitar imagen"
-                  className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors shadow-lg"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            ) : (
-              <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
-                <div className="flex flex-col items-center px-4 text-center">
-                  <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
-                    <ImageIcon className="h-6 w-6 text-muted-foreground" />
-                  </div>
-                <span className="text-sm text-muted-foreground">Elige una imagen</span>
-                <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
+            <AutoHeight id={imagePreview || 'empty'}>
+              {imagePreview ? (
+                <div className="relative inline-block">
+                  <FadeImage
+                    src={imagePreview}
+                    alt="Preview"
+                    width={300}
+                    height={200}
+                    className="rounded-xl object-cover"
+                  />
+                  <Presence>
+                    {preparingImage && (
+                      <div className="fade-in absolute left-0 top-0 flex h-full w-full items-center justify-center gap-2 rounded-xl bg-background/80 text-sm" role="status">
+                        <span aria-hidden className="spinner" />
+                        Preparando imagen...
+                      </div>
+                    )}
+                  </Presence>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeImage()
+                      if (youtubeThumbnail) {
+                        setImagePreview(youtubeThumbnail)
+                        setImage(null)
+                      }
+                    }}
+                    aria-label="Quitar imagen"
+                    className="absolute top-2 right-2 z-10 bg-destructive text-white dark:text-background rounded-full p-1.5 hover:bg-destructive/90 transition-colors shadow-lg"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageChange}
-                  className="sr-only"
-                />
-              </label>
-            )}
+              ) : (
+                <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
+                  <SwapMotion id={preparingImage ? 'preparing' : 'empty'} className="flex flex-col items-center px-4 text-center">
+                    {preparingImage ? (
+                      <span className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                        <span aria-hidden className="spinner" />
+                        Preparando imagen...
+                      </span>
+                    ) : (
+                      <>
+                        <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
+                          <ImageIcon className="h-6 w-6 text-muted-foreground" />
+                        </div>
+                        <span className="text-sm text-muted-foreground">Elige una imagen</span>
+                        <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
+                      </>
+                    )}
+                  </SwapMotion>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageChange}
+                    className="sr-only"
+                  />
+                </label>
+              )}
+            </AutoHeight>
           </div>
 
           <div className="mb-6">
@@ -631,50 +683,53 @@ Puedes usar Markdown:
               Video de YouTube
               <span className="text-xs text-muted-foreground font-normal ml-2">(opcional)</span>
             </label>
-            <div className="flex gap-2">
-              <div className="flex-1 relative">
-                <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <input
-                  type="url"
-                  id="youtubeUrl"
-                  value={youtubeUrl}
-                  onChange={handleYoutubeUrlChange}
-                  placeholder="https://youtube.com/watch?v=..."
-                  className="field pl-10"
-                />
-              </div>
-              {youtubeThumbnail && (
-                <button
-                  type="button"
-                  onClick={useYoutubeThumbnail}
-                  className="btn btn-primary"
-                >
-                  Usar thumbnail
-                </button>
-              )}
-              {youtubeUrl && (
-                <button
-                  type="button"
-                  onClick={removeYoutube}
-                  aria-label="Quitar video"
-                  className="btn btn-outline"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
+            <div className="relative">
+              <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input
+                type="url"
+                id="youtubeUrl"
+                value={youtubeUrl}
+                onChange={handleYoutubeUrlChange}
+                placeholder="https://youtube.com/watch?v=..."
+                className="field pl-10 pr-12"
+              />
+              {/* Dentro del campo: al aparecer no estrecha lo que se está escribiendo. */}
+              <Presence>
+                {youtubeUrl && (
+                  <div className="fade-in absolute inset-y-0 right-1 flex items-center">
+                    <button
+                      type="button"
+                      onClick={removeYoutube}
+                      aria-label="Quitar video"
+                      className="icon-btn h-9 w-9"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </Presence>
             </div>
-            {youtubeThumbnail && (
-              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <Image
-                  src={youtubeThumbnail}
-                  alt="Thumbnail"
-                  width={120}
-                  height={68}
-                  className="rounded object-cover"
-                />
-                <span>Thumbnail listo para usar</span>
-              </div>
-            )}
+            <Collapse open={Boolean(youtubeThumbnail)}>
+              {youtubeThumbnail && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 text-xs text-muted-foreground">
+                  <FadeImage
+                    src={youtubeThumbnail}
+                    alt="Thumbnail"
+                    width={120}
+                    height={68}
+                    className="rounded object-cover"
+                  />
+                  <span>Thumbnail listo para usar</span>
+                  <button
+                    type="button"
+                    onClick={useYoutubeThumbnail}
+                    className="btn btn-primary ml-auto"
+                  >
+                    Usar thumbnail
+                  </button>
+                </div>
+              )}
+            </Collapse>
           </div>
 
           <div className="mb-6">
@@ -702,7 +757,7 @@ Puedes usar Markdown:
               disabled={loading || !title.trim() || !selectedGroupId || groups.length === 0 || !canPost}
               className="btn btn-outline"
             >
-              {loading ? 'Guardando...' : 'Guardar borrador'}
+              <Pending on={pendingAction === 'draft'}>Guardar borrador</Pending>
             </button>
             <button
               type="button"
@@ -710,7 +765,7 @@ Puedes usar Markdown:
               disabled={loading || !title.trim() || !selectedGroupId || groups.length === 0 || !canPost}
               className="btn btn-primary"
             >
-              {loading ? 'Publicando...' : 'Publicar'}
+              <Pending on={pendingAction === 'published'}>Publicar</Pending>
             </button>
           </div>
         </form>

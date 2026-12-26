@@ -2,8 +2,11 @@
 
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { Pending } from '@/components/motion/Pending'
+import { SwapMotion } from '@/components/motion/SwapMotion'
 import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { toast } from '@/lib/feedback'
 import { validateURL } from '@/lib/security/validation'
 import { MapPin, Video, Users } from 'lucide-react'
 
@@ -18,7 +21,6 @@ interface EventFormProps {
 export default function EventForm({ groupId, userId, onClose, onSuccess }: EventFormProps) {
   const supabase = createClient()
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
 
   const [formData, setFormData] = useState({
     title: '',
@@ -37,7 +39,6 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
-    setError('')
 
     try {
       // Validaciones
@@ -89,10 +90,11 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
         throw new Error(getDbErrorMessage(insertError, 'Error al crear el evento'))
       }
 
+      toast.success('Evento creado')
       onSuccess?.()
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear el evento')
+      toast.error(err instanceof Error ? err.message : 'Error al crear el evento')
     } finally {
       setLoading(false)
     }
@@ -101,12 +103,6 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
   return (
     <Dialog title="Crear evento" size="lg" dismissible={false} onClose={onClose}>
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {error && (
-            <div className="bg-destructive/10 border border-destructive/30 text-destructive px-4 py-3 rounded-lg">
-              {error}
-            </div>
-          )}
-
           {/* Título */}
           <div>
             <label htmlFor="event-title" className="block text-sm font-medium mb-1.5">
@@ -148,7 +144,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 type="button"
                 onClick={() => setFormData({ ...formData, event_type: 'online' })}
                 aria-pressed={formData.event_type === 'online'}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg border transition-colors ${
+                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg border transition duration-150 active:scale-[0.98] ${
                   formData.event_type === 'online'
                     ? 'bg-primary text-primary-foreground border-primary'
                     : 'bg-muted border-border hover:bg-muted/80'
@@ -161,7 +157,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 type="button"
                 onClick={() => setFormData({ ...formData, event_type: 'irl' })}
                 aria-pressed={formData.event_type === 'irl'}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg border transition-colors ${
+                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg border transition duration-150 active:scale-[0.98] ${
                   formData.event_type === 'irl'
                     ? 'bg-primary text-primary-foreground border-primary'
                     : 'bg-muted border-border hover:bg-muted/80'
@@ -231,6 +227,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
           </div>
 
           {/* Campos específicos por tipo */}
+          <SwapMotion id={formData.event_type}>
           {formData.event_type === 'online' ? (
             <div>
               <label htmlFor="event-meeting_link" className="block text-sm font-medium mb-1.5">
@@ -260,6 +257,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
               />
             </div>
           )}
+          </SwapMotion>
 
           {/* Máximo de asistentes */}
           <div>
@@ -306,7 +304,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
               disabled={loading}
               className="btn btn-primary flex-1"
             >
-              {loading ? 'Creando...' : 'Crear evento'}
+              <Pending on={loading}>Crear evento</Pending>
             </button>
           </div>
         </form>

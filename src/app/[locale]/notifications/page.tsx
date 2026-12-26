@@ -1,5 +1,9 @@
 'use client';
 
+import { ListMotion } from '@/components/motion/ListMotion';
+import { Pending } from '@/components/motion/Pending';
+import { Presence } from '@/components/motion/Presence';
+import { startNavigation } from '@/lib/motion';
 import { NotificationRow } from '@/components/NotificationRow';
 import { notificationHref } from '@/lib/notification-meta';
 import { useRouter } from '@/i18n/navigation';
@@ -14,6 +18,7 @@ export default function NotificationsPage() {
     notifications,
     unreadCount,
     loading,
+    loadingMore,
     error,
     hasMore,
     markAsRead,
@@ -22,30 +27,32 @@ export default function NotificationsPage() {
     loadMore
   } = useNotifications({ limit: 20 });
 
-  const handleNotificationClick = async (notification: Notification) => {
-    if (!notification.is_read) {
-      await markAsRead(notification.id);
-    }
+  const handleNotificationClick = (notification: Notification) => {
+    if (!notification.is_read) void markAsRead(notification.id);
 
     const href = notificationHref(notification);
-    if (href) router.push(href);
+    if (!href) return;
+    startNavigation(href);
+    router.push(href);
   };
 
   const firstLoad = loading && notifications.length === 0;
 
   return (
     <main className="mx-auto max-w-2xl px-4 pb-32 pt-8 sm:px-6 sm:pb-16">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+      <header className="flex min-h-[3.75rem] flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <h1 className="font-display text-2xl font-semibold">Notificaciones</h1>
-        {unreadCount > 0 && (
-          <button onClick={markAllAsRead} className="btn btn-outline">
-            Marcar todas como leídas
-          </button>
-        )}
+        <Presence>
+          {unreadCount > 0 && (
+            <button onClick={markAllAsRead} className="fade-in btn btn-outline">
+              Marcar todas como leídas
+            </button>
+          )}
+        </Presence>
       </header>
 
       {error && (
-        <p role="alert" className="mt-4 rounded-xl bg-destructive/10 p-4 text-destructive">
+        <p role="alert" className="panel-in mt-4 rounded-xl bg-destructive/10 p-4 text-destructive">
           {error}
         </p>
       )}
@@ -53,17 +60,17 @@ export default function NotificationsPage() {
       {firstLoad ? (
         <div aria-hidden className="space-y-3 pt-4">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="skeleton h-16" />
+            <div key={i} className="skeleton h-[5.25rem]" />
           ))}
         </div>
       ) : notifications.length === 0 && !error ? (
-        <div className="py-16">
+        <div className="fade-in py-16">
           <h2 className="text-lg font-semibold">No tienes notificaciones</h2>
           <p className="mt-1 text-muted-foreground">Aquí verás los votos y las respuestas a lo que publiques.</p>
         </div>
       ) : (
-        <>
-          <ul className="pt-2">
+        <div className="fade-in">
+          <ListMotion as="ul" className="pt-2">
             {notifications.map((notification) => (
               <NotificationRow
                 key={notification.id}
@@ -73,13 +80,13 @@ export default function NotificationsPage() {
                 onDelete={deleteNotification}
               />
             ))}
-          </ul>
+          </ListMotion>
           {hasMore && (
-            <button onClick={loadMore} disabled={loading} className="btn btn-outline mt-6">
-              {loading ? 'Cargando' : 'Cargar más'}
+            <button onClick={loadMore} disabled={loadingMore} className="btn btn-outline mt-6">
+              <Pending on={loadingMore}>Cargar más</Pending>
             </button>
           )}
-        </>
+        </div>
       )}
     </main>
   );

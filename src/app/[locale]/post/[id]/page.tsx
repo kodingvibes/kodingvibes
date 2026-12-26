@@ -211,19 +211,15 @@ export default async function PostPage({ params }: PostPageProps) {
             src={videoEmbedUrl}
             title={post.title}
             loading="lazy"
-            className="mt-6 aspect-video w-full rounded-xl"
+            className="mt-6 aspect-video w-full rounded-xl bg-muted"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
           />
         ) : post.image_url && (
-          <Image
-            src={post.image_url}
-            alt=""
-            width={1200}
-            height={630}
-            priority
-            className="mt-6 max-h-[32rem] w-full rounded-xl bg-muted object-contain"
-          />
+          // Hueco de tamaño fijo: al llegar la imagen no se mueve el texto.
+          <div className="mt-6 aspect-[1200/630] max-h-[32rem] w-full overflow-hidden rounded-xl bg-muted">
+            <Image src={post.image_url} alt="" width={1200} height={630} priority className="h-full max-h-[32rem] w-full object-contain" />
+          </div>
         )}
 
         {post.content && (

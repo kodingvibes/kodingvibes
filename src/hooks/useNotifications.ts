@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Notification } from '@/types/notifications';
+import { toast } from '@/lib/feedback';
 
 interface UseNotificationsOptions {
   limit?: number;
@@ -12,6 +13,7 @@ interface UseNotificationsReturn {
   notifications: Notification[];
   unreadCount: number;
   loading: boolean;
+  loadingMore: boolean;
   error: string | null;
   hasMore: boolean;
   markAsRead: (notificationId: string) => Promise<void>;
@@ -38,6 +40,8 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const supabase = createClient();
@@ -73,9 +77,9 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
 
   const fetchNotifications = useCallback(async (offset = 0, append = false) => {
     try {
-      if (!append) {
-        setLoading(true);
-      }
+      // Al refrescar se conserva lo que ya se veía, sin volver al esqueleto.
+      if (append) setLoadingMore(true);
+      else if (!loadedRef.current) setLoading(true);
       setError(null);
 
       const { data: { user } } = await supabase.auth.getUser();
@@ -118,15 +122,23 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
       }
       
       setHasMore(rows.length > limit);
+      loadedRef.current = true;
     } catch (err) {
       console.error('Error fetching notifications:', err);
-      setError('Error al cargar notificaciones');
+      if (append) toast.error('No se pudieron cargar más notificaciones');
+      else setError('Error al cargar notificaciones');
     } finally {
+      setLoadingMore(false);
       setLoading(false);
     }
   }, [supabase, limit, refreshUnreadCount]);
 
   const markAsRead = useCallback(async (notificationId: string) => {
+    // Se pinta antes de que responda el servidor y se deshace si falla.
+    const setRead = (isRead: boolean) => broadcast({
+      update: prev => prev.map(n => (n.id === notificationId ? { ...n, is_read: isRead } : n)),
+    });
+    setRead(true);
     try {
       let userId = userIdRef.current;
       if (!userId) {
@@ -146,18 +158,17 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         throw updateError;
       }
 
-      broadcast({
-        update: prev => prev.map(n =>
-          n.id === notificationId ? { ...n, is_read: true } : n
-        ),
-      });
       void refreshUnreadCount(userId);
     } catch (err) {
       console.error('Error marking notification as read:', err);
+      setRead(false);
+      toast.error('No se pudo marcar como leída');
     }
   }, [supabase, refreshUnreadCount]);
 
   const markAllAsRead = useCallback(async () => {
+    let before: Notification[] = [];
+    broadcast({ update: prev => { before = prev; return prev.map(n => ({ ...n, is_read: true })); } });
     try {
       let userId = userIdRef.current;
       if (!userId) {
@@ -177,14 +188,23 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         throw updateError;
       }
 
-      broadcast({ update: prev => prev.map(n => ({ ...n, is_read: true })) });
       void refreshUnreadCount(userId);
     } catch (err) {
       console.error('Error marking all notifications as read:', err);
+      const unread = new Set(before.filter(n => !n.is_read).map(n => n.id));
+      broadcast({ update: prev => prev.map(n => (unread.has(n.id) ? { ...n, is_read: false } : n)) });
+      toast.error('No se pudieron marcar como leídas');
     }
   }, [supabase, refreshUnreadCount]);
 
   const deleteNotification = useCallback(async (notificationId: string) => {
+    let removed: Notification | undefined;
+    broadcast({
+      update: prev => {
+        removed = prev.find(n => n.id === notificationId) ?? removed;
+        return prev.filter(n => n.id !== notificationId);
+      },
+    });
     try {
       let userId = userIdRef.current;
       if (!userId) {
@@ -204,17 +224,24 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         throw deleteError;
       }
 
-      broadcast({ update: prev => prev.filter(n => n.id !== notificationId) });
       void refreshUnreadCount(userId);
     } catch (err) {
       console.error('Error deleting notification:', err);
+      const row = removed;
+      if (row) {
+        broadcast({
+          update: prev => (prev.some(n => n.id === row.id) ? prev : [...prev, row])
+            .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        });
+      }
+      toast.error('No se pudo eliminar la notificación');
     }
   }, [supabase, refreshUnreadCount]);
 
   const loadMore = useCallback(async () => {
-    if (!hasMore || loading) return;
+    if (!hasMore || loading || loadingMore) return;
     await fetchNotifications(notifications.length, true);
-  }, [fetchNotifications, hasMore, loading, notifications.length]);
+  }, [fetchNotifications, hasMore, loading, loadingMore, notifications.length]);
 
   const setupRealtimeSubscription = useCallback(() => {
     const userId = userIdRef.current;
@@ -283,6 +310,7 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
     notifications,
     unreadCount,
     loading,
+    loadingMore,
     error,
     hasMore,
     markAsRead,

@@ -2,6 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { X, Tag } from 'lucide-react'
+import { ListMotion } from '@/components/motion/ListMotion'
+import { Presence } from '@/components/motion/Presence'
 
 interface GroupTag {
   id: string
@@ -77,8 +79,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
   return (
     <div className="space-y-3">
       {/* Selected Tags */}
-      {selectedTags.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+      <ListMotion className="flex flex-wrap gap-2 empty:hidden">
           {selectedTags.map(tag => {
             const groupTag = groupTagsFormatted.find(t => t.value === tag)
             
@@ -100,8 +101,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
               </span>
             )
           })}
-        </div>
-      )}
+      </ListMotion>
 
       {/* Tag Selector */}
       <div className="relative" ref={dropdownRef}>
@@ -120,10 +120,10 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
           </span>
         </button>
 
-        {isOpen && selectedTags.length < maxTags && (
-          <div className="absolute z-10 w-full mt-1 bg-background border border-border rounded-lg shadow-lg max-h-60 overflow-auto">
+        <Presence>{isOpen && selectedTags.length < maxTags && (
+          <div className="menu absolute z-10 mt-1 max-h-60 w-full overflow-auto p-0">
             {/* Search */}
-            <div className="p-2 border-b border-border sticky top-0 bg-background">
+            <div className="p-2 border-b border-border sticky top-0 bg-card">
               <input
                 type="text"
                 placeholder="Buscar tags..."
@@ -166,7 +166,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
               )}
             </div>
           </div>
-        )}
+        )}</Presence>
       </div>
 
       <p className="text-xs text-muted-foreground">

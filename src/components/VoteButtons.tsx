@@ -34,9 +34,12 @@ export default function VoteButtons({
   // Voting before the current vote is known would count it twice.
   const canVote = isControlled ? ready : ownVoteLoaded
 
-  useEffect(() => {
+  // Durante el render y no en un efecto: un voto en cola necesita ya este valor.
+  const [seenVote, setSeenVote] = useState(initialUserVote)
+  if (seenVote !== initialUserVote) {
+    setSeenVote(initialUserVote)
     if (initialUserVote !== undefined) setUserVote(initialUserVote)
-  }, [initialUserVote])
+  }
 
   useEffect(() => {
     if (isControlled) return
@@ -74,26 +77,28 @@ export default function VoteButtons({
     if (loading) return
     setLoading(true)
 
+    // La sesión está en el navegador: se mira antes de pintar nada, para no
+    // enseñar un voto que luego se retira.
+    const { data: { session } } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }))
+    if (!session) {
+      setLoading(false)
+      requireAuth()
+      return
+    }
+
     // Se pinta antes de que responda el servidor y se deshace si falla.
     const previous = { votes, userVote }
     const nextVote = userVote === value ? null : value
     setUserVote(nextVote)
     setVotes(votes + (nextVote ?? 0) - (userVote ?? 0))
 
-    const undo = (message?: string) => {
+    const undo = (message: string) => {
       setUserVote(previous.userVote)
       setVotes(previous.votes)
       toast.error(message)
     }
 
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) {
-        undo()
-        requireAuth()
-        return
-      }
-
       const { error } = nextVote === null
         ? await supabase
             .from('votes')
@@ -122,5 +127,23 @@ export default function VoteButtons({
     }
   }
 
-  return <VoteControl votes={votes} userVote={userVote} onVote={handleVote} disabled={!canVote} />
+  // Lo pulsado antes de conocer el voto actual se guarda y se envía después.
+  const [queued, setQueued] = useState<1 | -1 | null>(null)
+  useEffect(() => {
+    if (!canVote || queued === null) return
+    setQueued(null)
+    handleVote(queued)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canVote, queued])
+
+  return (
+    <VoteControl
+      votes={votes}
+      userVote={userVote}
+      onVote={(value) => {
+        if (canVote) handleVote(value)
+        else setQueued(value)
+      }}
+    />
+  )
 }

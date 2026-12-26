@@ -172,7 +172,7 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
               {recentPosts.map((post) => (
                 <li key={post.id} className="border-b border-border">
                   <Link href={`/post/${post.id}`} className="group block py-3">
-                    <p className="line-clamp-2 font-semibold group-hover:text-primary">{post.title}</p>
+                    <p className="line-clamp-2 font-semibold transition-colors group-hover:text-primary group-active:text-primary">{post.title}</p>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {plural(post.vote_count ?? 0, 'voto')}, {timeAgo(post.created_at)}
                     </p>
@@ -192,7 +192,7 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
               {recentComments.map((comment) => (
                 <li key={comment.id} className="border-b border-border">
                   <Link href={`/post/${comment.post_id}?comment=${comment.id}`} className="group block py-3">
-                    <p className="line-clamp-2 group-hover:text-primary">{stripMarkdown(comment.content || '')}</p>
+                    <p className="line-clamp-2 transition-colors group-hover:text-primary group-active:text-primary">{stripMarkdown(comment.content || '')}</p>
                     <p className="mt-1 line-clamp-1 text-sm text-muted-foreground">
                       {comment.posts?.title ? `En «${comment.posts.title}», ` : ''}
                       {timeAgo(comment.created_at)}

@@ -34,6 +34,8 @@ import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx'
 import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
 import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml'
 import { Copy, Check } from 'lucide-react'
+import { IconSwap } from './motion/IconSwap'
+import { toast } from '@/lib/feedback'
 
 // Each grammar brings its own aliases (sh, html, yml, py...). A language that is
 // not registered is shown as plain text.
@@ -83,7 +85,7 @@ export default function CodeBlock({ language, children }: { language: string; ch
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      console.error('Failed to copy code to clipboard')
+      toast.error('No se pudo copiar el código')
     }
   }
 
@@ -95,9 +97,11 @@ export default function CodeBlock({ language, children }: { language: string; ch
           type="button"
           onClick={handleCopy}
           aria-label="Copiar código"
-          className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded hover:bg-muted/60"
+          className="text-muted-foreground hover:text-foreground transition active:scale-90 p-1 rounded hover:bg-muted/60"
         >
-          {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+          <IconSwap on={copied} off={<Copy size={14} />}>
+            <Check size={14} className="text-success" />
+          </IconSwap>
         </button>
       </span>
       <SyntaxHighlighter

@@ -1,6 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useTransition } from 'react'
+import { Pending } from '@/components/motion/Pending'
+import { SwapMotion } from '@/components/motion/SwapMotion'
 import { useRouter } from '@/i18n/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
@@ -28,6 +30,9 @@ export default function GroupJoinButton({
   isCreator = false,
 }: GroupJoinButtonProps) {
   const [loading, setLoading] = useState(false)
+  // Sigue en espera hasta que llega la página actualizada, no solo la respuesta.
+  const [refreshing, startRefresh] = useTransition()
+  const waiting = loading || refreshing
   const router = useRouter()
   const supabase = createClient()
 
@@ -58,7 +63,7 @@ export default function GroupJoinButton({
       }
 
       toast.success(`Te uniste a ${groupName}`)
-      router.refresh()
+      startRefresh(() => router.refresh())
     } catch {
       toast.error('No se pudo completar la acción')
     } finally {
@@ -87,7 +92,7 @@ export default function GroupJoinButton({
         return
       }
 
-      router.refresh()
+      startRefresh(() => router.refresh())
     } catch {
       toast.error('No se pudo completar la acción')
     } finally {
@@ -99,14 +104,18 @@ export default function GroupJoinButton({
     <div className="flex flex-col items-stretch">
       <button
         onClick={isMember ? handleLeave : handleJoin}
-        disabled={loading}
+        disabled={waiting}
         className={
           isMember
             ? 'btn btn-outline'
             : 'btn btn-primary'
         }
       >
-        {isMember ? 'Salir' : 'Unirse'}
+        <Pending on={waiting}>
+          <SwapMotion as="span" id={isMember ? 'salir' : 'unirse'} className="inline-block">
+            {isMember ? 'Salir' : 'Unirse'}
+          </SwapMotion>
+        </Pending>
       </button>
       <span className="sr-only">{groupName}</span>
     </div>

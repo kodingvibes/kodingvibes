@@ -1,3 +1,4 @@
+import { ListMotion } from '@/components/motion/ListMotion'
 import { setRequestLocale } from 'next-intl/server'
 import { Link } from '@/i18n/navigation'
 import { Plus } from 'lucide-react'
@@ -77,22 +78,22 @@ export default async function GroupsPage({ params }: Props) {
       {myGroups.length > 0 && (
         <section className="mb-12">
           <h2 className="mb-4 text-xl font-semibold">Tus canales</h2>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <ListMotion className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {myGroups.map((group) => (
               <GroupCard key={group.id} group={group} />
             ))}
-          </div>
+          </ListMotion>
         </section>
       )}
 
       <section>
         <h2 className="mb-4 text-xl font-semibold">{myGroups.length > 0 ? 'Más canales' : 'Canales públicos'}</h2>
         {otherGroups.length > 0 ? (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <ListMotion className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {otherGroups.map((group) => (
               <GroupCard key={group.id} group={group} />
             ))}
-          </div>
+          </ListMotion>
         ) : (
           <p className="text-muted-foreground">
             {myGroups.length > 0 ? 'Ya estás en todos los canales públicos.' : 'Todavía no hay canales públicos.'}

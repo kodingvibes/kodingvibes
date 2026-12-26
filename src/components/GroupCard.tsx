@@ -3,7 +3,6 @@ import { Link } from '@/i18n/navigation'
 import { Lock } from 'lucide-react'
 import GroupJoinButton from '@/components/GroupJoinButton'
 import { ChannelIcon } from '@/components/ui/Avatar'
-import { NavPending } from '@/components/ui/NavPending'
 import { channelColor } from '@/lib/channel-color'
 import { plural } from '@/lib/format'
 import type { Tables } from '@/types/database'
@@ -41,7 +40,6 @@ export default function GroupCard({
         <h3 className="mt-3 text-lg font-semibold leading-snug">
           <Link href={`/channel/${group.slug}`} className="transition-colors after:absolute after:inset-0 group-hover:text-primary">
             {group.name}
-            <NavPending />
           </Link>
           {!group.is_public && (
             <Lock className="ml-1.5 inline h-4 w-4 text-muted-foreground" aria-label="Canal privado" />
