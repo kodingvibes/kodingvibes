@@ -7,7 +7,7 @@
   - `fix:`, `perf:`, `revert:` → patch bump
   - `BREAKING CHANGE:` in commit body or `feat!:` / `fix!:` → major bump
   - `chore:`, `docs:`, `style:`, `refactor:`, `test:` → no version bump by themselves
-- Do **not** bump `package.json#version` manually. The release workflow updates it, generates `CHANGELOG.md`, and creates a GitHub release.
+- Do **not** bump `package.json#version` manually. The version is the latest git tag: the release workflow creates the tag and the GitHub release, and does not commit to `main`.
 - The app is deployed to Vercel from the `kodingvibes` project; releases here are independent of Vercel deploys unless the workflow is extended to trigger them.
 
 ## Day-to-day

@@ -1,3 +1,5 @@
+> Desde la 0.6.0, los cambios de cada versión están en las [releases de GitHub](https://github.com/kodingvibes/kodingvibes/releases).
+
 ## [0.5.2](https://github.com/kodingvibes/kodingvibes/compare/v0.5.1...v0.5.2) (2026-09-21)
 
 

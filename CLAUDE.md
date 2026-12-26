@@ -21,7 +21,7 @@ npm run images:rewrite   # rewrite image URLs in existing posts
 
 Releases are automated by semantic-release (`.github/workflows/release.yml`, config in `.releaserc.json`), triggered on push to `main`. Commits must follow Conventional Commits: `feat:` → minor, `fix:`/`perf:`/`revert:` → patch, `feat!:` or `BREAKING CHANGE:` → major, `chore:`/`docs:`/`refactor:` → no bump.
 
-Never edit `package.json#version` or `CHANGELOG.md` by hand — the workflow owns both and commits them back (with `package-lock.json`) with `[skip ci]`.
+The workflow only creates the tag and the GitHub release, with the automatic `GITHUB_TOKEN`; it never commits to `main`. The current version is the latest tag. `package.json#version` and `CHANGELOG.md` are frozen at 0.5.2: don't edit them, and don't read the version from them.
 
 ## Architecture
 
