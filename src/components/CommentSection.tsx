@@ -9,6 +9,7 @@ import { Pending } from './motion/Pending'
 import { Collapse, Presence } from './motion/Presence'
 import { SwapMotion } from './motion/SwapMotion'
 import MarkdownContent, { preloadCodeBlock } from './MarkdownContent'
+import ImageHostWarning from './ImageHostWarning'
 import VoteControl from './VoteControl'
 import { UserAvatar } from './ui/Avatar'
 import { Send, Eye, MoreVertical, Trash2 } from 'lucide-react'
@@ -107,6 +108,7 @@ const ReplyForm = ({
         rows={3}
         required
       />
+      <ImageHostWarning content={content} />
       <div className="flex justify-end mt-2">
         <button
           type="submit"
@@ -663,6 +665,7 @@ export default function CommentSection({ postId, isAdmin, currentUserId }: Comme
             rows={3}
             required
           />
+          <ImageHostWarning content={newComment} className="px-4" />
           <div className="flex items-center justify-between gap-3 px-3 pb-3 pl-4">
             <span className="text-sm text-muted-foreground">Admite Markdown</span>
             <button type="submit" disabled={submitting !== null || !newComment.trim()} className="btn btn-primary">

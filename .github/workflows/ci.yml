@@ -92,7 +92,8 @@ jobs:
 
       # Informative: build-time tooling. Expected to be noisier — semantic-release
       # bundles its own npm, which carries advisories the project cannot fix
-      # without a major bump of the release tooling.
+      # without a major bump of the release tooling. It leaves a warning instead
+      # of failing the job, so a red `audit` always means a production advisory.
       - name: Audit dev dependencies
         if: always()
-        run: npm run security:check
+        run: npm run security:check || echo "::warning::npm audit reporta avisos en dependencias de desarrollo. Revisa el log de este paso."

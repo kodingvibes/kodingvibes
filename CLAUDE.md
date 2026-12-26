@@ -81,7 +81,7 @@ Users manage their own keys through `src/app/api/user/api-keys/`.
 
 ### CSP is strict and hand-maintained
 
-`next.config.mjs` sets the full security header set including an explicit Content-Security-Policy string. Adding any third-party script, image host, iframe, or connect target requires editing that string. Remote images additionally need an entry in `images.remotePatterns`. `images.unoptimized: true` is deliberate (Vercel image-optimization quota).
+`next.config.mjs` sets the full security header set including an explicit Content-Security-Policy string. Adding any third-party script, image host, iframe, or connect target requires editing that string. Image hosts live in `src/lib/image-hosts.mjs`, which feeds both `img-src` and the editor warning. Remote images additionally need an entry in `images.remotePatterns`. `images.unoptimized: true` is deliberate (Vercel image-optimization quota).
 
 ## Environment
 

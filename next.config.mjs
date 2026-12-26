@@ -1,9 +1,12 @@
 import createNextIntlPlugin from 'next-intl/plugin';
+import { IMAGE_HOSTS } from './src/lib/image-hosts.mjs';
 
 const withNextIntl = createNextIntlPlugin('./src/i18n.ts');
 
 // React Refresh evalúa código en desarrollo; producción no lo necesita.
 const scriptEval = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
+
+const imageHosts = IMAGE_HOSTS.map((host) => `https://${host}`).join(' ');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -31,6 +34,14 @@ const nextConfig = {
       {
         protocol: 'https',
         hostname: 'i.ytimg.com',
+      },
+      {
+        protocol: 'https',
+        hostname: 'github.com',
+      },
+      {
+        protocol: 'https',
+        hostname: '*.githubusercontent.com',
       },
     ],
   },
@@ -93,7 +104,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: `default-src 'self'; script-src 'self'${scriptEval} 'unsafe-inline' https://vercel.live blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.supabase.co https://*.googleusercontent.com https://img.youtube.com https://i.ytimg.com data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://vercel.live; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://late.kodingvibes.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://www.google.com; worker-src 'self' blob:; upgrade-insecure-requests;`,
+            value: `default-src 'self'; script-src 'self'${scriptEval} 'unsafe-inline' https://vercel.live blob:; style-src 'self' 'unsafe-inline'; img-src 'self' ${imageHosts} data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://vercel.live; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://late.kodingvibes.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://www.google.com; worker-src 'self' blob:; upgrade-insecure-requests;`,
           },
         ],
       },

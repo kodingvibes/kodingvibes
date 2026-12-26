@@ -17,6 +17,7 @@ import { Collapse, Presence } from '@/components/motion/Presence'
 import { SlidingIndicator } from '@/components/motion/SlidingIndicator'
 import { SwapMotion } from '@/components/motion/SwapMotion'
 import MarkdownContent, { preloadCodeBlock } from '@/components/MarkdownContent'
+import ImageHostWarning from '@/components/ImageHostWarning'
 import TagInput from '@/components/TagInput'
 import { validateFile } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
@@ -815,6 +816,7 @@ Puedes usar Markdown:
                 />
               )}
             </AutoHeight>
+            <ImageHostWarning content={content} />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
