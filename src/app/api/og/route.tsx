@@ -1,5 +1,7 @@
 import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
+import { toGitHubRawUrl } from '@/lib/github';
+import { getMarkdownImageUrls } from '@/lib/markdown-images';
 
 export const runtime = 'nodejs';
 
@@ -9,6 +11,7 @@ const OG_HEIGHT = 630;
 const UUID_REGEX = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 5000;
+const MAX_IMAGE_REDIRECTS = 3;
 
 /**
  * Sanitiza texto para evitar que caracteres Unicode problemáticos causen errores
@@ -55,12 +58,17 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-/** posts.image_url lo escriben usuarios y bots: solo se descarga de hosts conocidos. */
+/** Las URLs las escriben usuarios y bots: solo se descarga de hosts conocidos. */
 function isAllowedImageUrl(value: string): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
     if (url.hostname === 'img.youtube.com' || url.hostname === 'i.ytimg.com') return true;
+    if (url.hostname === 'github.com') {
+      return /^\/(?:user-attachments\/assets\/|[^/]+\/[^/]+\/raw\/)/.test(url.pathname);
+    }
+    if (url.hostname.endsWith('.githubusercontent.com')) return true;
+    if (url.hostname === 'github-production-user-asset-6210df.s3.amazonaws.com') return true;
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     return Boolean(supabaseUrl) &&
       url.origin === new URL(supabaseUrl!).origin &&
@@ -87,16 +95,26 @@ async function readLimited(response: Response, maxBytes: number): Promise<Buffer
   }
 }
 
+/** Sigue las redirecciones a mano para validar cada salto: GitHub redirige sus imágenes. */
+async function fetchAllowedImage(imageUrl: string): Promise<Response | null> {
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  let url = imageUrl;
+  for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop++) {
+    if (!isAllowedImageUrl(url)) return null;
+    const response = await fetch(url, { redirect: 'manual', signal });
+    const location = response.headers.get('location');
+    if (response.status < 300 || response.status >= 400 || !location) return response;
+    await response.body?.cancel();
+    url = new URL(location, url).toString();
+  }
+  return null;
+}
+
 /** Descarga la imagen del post como data URL. Devuelve null si no se puede usar. */
 async function loadImageData(imageUrl: string): Promise<string | null> {
-  if (!isAllowedImageUrl(imageUrl)) return null;
-
   try {
-    const response = await fetch(imageUrl, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
+    const response = await fetchAllowedImage(imageUrl);
+    if (!response?.ok) return null;
 
     const contentType = (response.headers.get('content-type') || '').split(';')[0].trim();
     if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(contentType)) return null;
@@ -165,7 +183,7 @@ export async function GET(request: NextRequest) {
             'Authorization': `Bearer ${supabaseKey}`,
           };
 
-          const response = await fetch(`${supabaseUrl}/rest/v1/posts?id=eq.${postId}&select=title,image_url,group_id&is_deleted=eq.false&status=eq.published`, {
+          const response = await fetch(`${supabaseUrl}/rest/v1/posts?id=eq.${postId}&select=title,content,image_url,group_id&is_deleted=eq.false&status=eq.published`, {
             headers,
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           });
@@ -174,7 +192,10 @@ export async function GET(request: NextRequest) {
             const data = await response.json();
             if (data && data.length > 0) {
               title = sanitizeText(data[0].title || '') || title;
-              imageUrl = data[0].image_url;
+              // Sin imagen propia, sirve la primera del texto que se pueda descargar.
+              imageUrl = data[0].image_url ||
+                getMarkdownImageUrls(data[0].content || '').map(toGitHubRawUrl).find(isAllowedImageUrl) ||
+                null;
               // Fetch group name and color if the post belongs to a group
               if (data[0].group_id) {
                 const groupResponse = await fetch(`${supabaseUrl}/rest/v1/groups?id=eq.${data[0].group_id}&select=name,color`, {
