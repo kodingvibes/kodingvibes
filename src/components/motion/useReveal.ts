@@ -3,24 +3,10 @@
 import { useEffect, type RefObject } from 'react'
 import { canAnimate } from '@/lib/motion'
 
-const DURATION_MS = 520
 const STAGGER_MS = 70
 
-const run = (element: HTMLElement) => {
-  element.dataset.glitch = 'run'
-  setTimeout(() => delete element.dataset.glitch, DURATION_MS)
-}
-
-const reveal = (element: HTMLElement) => {
-  run(element)
-
-  // La imagen tiene su propio glitch, cuando de verdad ha llegado.
-  const frame = element.querySelector<HTMLElement>('.glitch-image')
-  const image = frame?.querySelector('img')
-  if (!frame || !image) return
-  if (image.complete) run(frame)
-  else image.addEventListener('load', () => run(frame), { once: true })
-}
+// Al quitar la espera arranca la animación de .reveal (ver globals.css).
+const reveal = (element: HTMLElement) => delete element.dataset.reveal
 
 let observer: IntersectionObserver | null = null
 
@@ -39,21 +25,28 @@ const getObserver = () => {
 }
 
 /**
- * Glitch de entrada la primera vez que el elemento aparece en pantalla. Solo se
- * oculta a la espera lo que está más abajo, y solo con JavaScript: lo que ya se
- * veía al cargar no desaparece.
+ * Para elementos con la clase `reveal`: los que están más abajo de la pantalla
+ * esperan a aparecer en ella para entrar. Los demás entran solo con CSS, desde
+ * el primer pintado y también sin JavaScript.
  */
-export function useGlitchReveal(ref: RefObject<HTMLElement>) {
+export function useReveal(ref: RefObject<HTMLElement>) {
   useEffect(() => {
     const element = ref.current
     if (!element || typeof IntersectionObserver === 'undefined' || !canAnimate()) return
+    if (element.getBoundingClientRect().top <= window.innerHeight) return
 
-    if (element.getBoundingClientRect().top > window.innerHeight) element.dataset.glitch = 'wait'
+    element.dataset.reveal = 'wait'
+    // El escalonado de la carga no cuenta aquí: lo marca el observador.
+    element.style.animationDelay = '0ms'
     const shared = getObserver()
     shared.observe(element)
+    // Con el teclado se puede llegar antes de que aparezca.
+    const handleFocus = () => reveal(element)
+    element.addEventListener('focusin', handleFocus, { once: true })
     return () => {
       shared.unobserve(element)
-      delete element.dataset.glitch
+      element.removeEventListener('focusin', handleFocus)
+      reveal(element)
     }
   }, [ref])
 }
