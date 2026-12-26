@@ -4,6 +4,7 @@ import { memo } from 'react'
 import dynamic from 'next/dynamic'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { toGitHubRawUrl } from '@/lib/github'
 
 // The highlighter is the heaviest part of the bundle and most content has no
 // code blocks. `ssr` keeps its default, so the server HTML is still complete,
@@ -32,7 +33,7 @@ const components: Components = {
   // Sin altura reservada: puede ser una insignia o una captura entera.
   img: ({ alt, src, title }) => (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt={alt ?? ''} title={title} decoding="async" className="max-h-[32rem] rounded-lg object-contain" />
+    <img src={typeof src === 'string' ? toGitHubRawUrl(src) : src} alt={alt ?? ''} title={title} decoding="async" className="max-h-[32rem] rounded-lg object-contain" />
   ),
 
   // Neutralizar el fondo que prose aplica al <pre> generado por react-markdown
