@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 npm run dev              # dev server (localhost:3000)
 npm run build            # production build — the only real correctness gate
-npm run lint             # next lint (eslint-config-next, core-web-vitals + typescript)
+npm run lint             # eslint src (eslint.config.mjs: eslint-config-next, core-web-vitals + typescript)
 npm run security:check   # npm audit --audit-level=moderate
 
 npm run pwa:icons        # regenerate PWA icons from source
@@ -25,7 +25,7 @@ Never edit `package.json#version` or `CHANGELOG.md` by hand — the workflow own
 
 ## Architecture
 
-Next.js 15 App Router + React 18 + TypeScript (strict) + Tailwind, on Supabase (Postgres, Auth, Storage, Edge Functions), deployed to Vercel with `output: 'standalone'`. Path alias `@/*` → `src/*`.
+Next.js 16 App Router + React 19 + TypeScript (strict) + Tailwind, on Supabase (Postgres, Auth, Storage, Edge Functions), deployed to Vercel with `output: 'standalone'`. Path alias `@/*` → `src/*`.
 
 ### Routing and i18n are load-bearing
 

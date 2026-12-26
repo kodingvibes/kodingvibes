@@ -382,7 +382,7 @@ function SwapLabel({ on, off, children }: { on: boolean; off: string; children: 
 /** `onCopy` resuelve a true si se ha copiado. */
 function CopyButton({ label, onCopy }: { label: string; onCopy: () => Promise<boolean> }) {
   const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => () => clearTimeout(timer.current), [])
 

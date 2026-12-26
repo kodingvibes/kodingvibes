@@ -25,6 +25,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
 
-  revalidateTag(TAGS[list])
+  // Caduca al momento: con el perfil 'max' el autor aún vería la lista anterior.
+  revalidateTag(TAGS[list], { expire: 0 })
   return NextResponse.json({ ok: true })
 }
