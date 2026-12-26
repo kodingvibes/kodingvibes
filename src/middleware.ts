@@ -1,16 +1,27 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
 import { routing } from './i18n/routing'
 
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>()
 
-const RATE_LIMIT_MAX = 100
+// Cuenta también los prefetch de next/link, que Next no deja distinguir aquí.
+const RATE_LIMIT_MAX = 300
 const RATE_LIMIT_WINDOW = 60000
+const RATE_LIMIT_MAX_ENTRIES = 5000
+const SESSION_REFRESH_TIMEOUT = 3000
 
 function checkRateLimit(ip: string): boolean {
   const now = Date.now()
   const record = rateLimitMap.get(ip)
   
   if (!record || now > record.resetTime) {
+    // Se borra antes de insertar para que el orden del Map siga el de
+    // expiración: así las entradas más antiguas quedan siempre al principio.
+    rateLimitMap.delete(ip)
+    for (const [oldIp, old] of rateLimitMap) {
+      if (now <= old.resetTime && rateLimitMap.size < RATE_LIMIT_MAX_ENTRIES) break
+      rateLimitMap.delete(oldIp)
+    }
     rateLimitMap.set(ip, { count: 1, resetTime: now + RATE_LIMIT_WINDOW })
     return true
   }
@@ -52,6 +63,47 @@ function getLocaleFromRequest(request: NextRequest): string {
   return routing.defaultLocale;
 }
 
+/**
+ * Los Server Components no pueden escribir cookies, así que un token rotado
+ * durante el render se perdería. getSession() lee la cookie en local y solo
+ * llama a Supabase si el token está a punto de caducar. Actualiza las cookies
+ * de la petición y devuelve una función que las copia a la respuesta.
+ */
+async function refreshSession(request: NextRequest): Promise<(response: NextResponse) => NextResponse> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const pending: Parameters<NextResponse['cookies']['set']>[] = []
+
+  const hasSession = request.cookies.getAll().some(({ name }) => /^sb-.+-auth-token(\.\d+)?$/.test(name))
+
+  if (hasSession && url?.startsWith('http') && anonKey) {
+    try {
+      const supabase = createServerClient(url, anonKey, {
+        cookies: {
+          getAll: () => request.cookies.getAll(),
+          setAll(cookiesToSet) {
+            cookiesToSet.forEach(({ name, value, options }) => {
+              request.cookies.set(name, value)
+              pending.push([name, value, options])
+            })
+          },
+        },
+      })
+      await Promise.race([
+        supabase.auth.getSession(),
+        new Promise((resolve) => setTimeout(resolve, SESSION_REFRESH_TIMEOUT)),
+      ])
+    } catch (error) {
+      console.error('Error refreshing session in middleware:', error)
+    }
+  }
+
+  return (response) => {
+    pending.forEach((cookie) => response.cookies.set(...cookie))
+    return response
+  }
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -91,12 +143,14 @@ export async function middleware(request: NextRequest) {
     (locale) => pathname.startsWith(`/${locale}/`) || pathname === `/${locale}`
   );
 
+  const withSessionCookies = await refreshSession(request)
+
   if (pathnameHasLocale) {
-    return NextResponse.next({
+    return withSessionCookies(NextResponse.next({
       request: {
         headers: request.headers,
       },
-    });
+    }));
   }
 
   const locale = getLocaleFromRequest(request);
@@ -112,7 +166,7 @@ export async function middleware(request: NextRequest) {
     sameSite: 'lax'
   });
 
-  return response;
+  return withSessionCookies(response);
 }
 
 export const config = {

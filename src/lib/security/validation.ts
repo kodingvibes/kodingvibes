@@ -1,39 +1,34 @@
 // OWASP Input Validation & Sanitization Utilities
 
-import DOMPurify from 'isomorphic-dompurify'
-
-// Validación de strings
+// Validación de strings. No altera el texto más allá de recortar espacios: el
+// contenido se guarda tal cual y react-markdown escapa el HTML al mostrarlo.
 export function validateString(input: string, options: {
   maxLength?: number
   minLength?: number
-  allowHTML?: boolean
 } = {}): { valid: boolean; error?: string; sanitized?: string } {
-  const { maxLength = 1000, minLength = 1, allowHTML = false } = options
+  const { maxLength = 1000, minLength = 1 } = options
   
   if (!input || typeof input !== 'string') {
-    return { valid: false, error: 'Input must be a string' }
+    return { valid: false, error: 'El texto es obligatorio' }
   }
   
   const trimmed = input.trim()
   
   if (trimmed.length < minLength) {
-    return { valid: false, error: `Input must be at least ${minLength} characters` }
+    return { valid: false, error: `Debe tener al menos ${minLength} caracteres` }
   }
   
   if (trimmed.length > maxLength) {
-    return { valid: false, error: `Input must not exceed ${maxLength} characters` }
+    return { valid: false, error: `No puede superar los ${maxLength} caracteres` }
   }
   
-  // Sanitizar HTML si no está permitido
-  const sanitized = allowHTML ? trimmed : DOMPurify.sanitize(trimmed, { ALLOWED_TAGS: [] })
-  
-  return { valid: true, sanitized }
+  return { valid: true, sanitized: trimmed }
 }
 
 // Validación de URLs
 export function validateURL(input: string): { valid: boolean; error?: string; sanitized?: string } {
   if (!input) {
-    return { valid: false, error: 'URL is required' }
+    return { valid: false, error: 'La URL es obligatoria' }
   }
   
   try {
@@ -41,17 +36,17 @@ export function validateURL(input: string): { valid: boolean; error?: string; sa
     
     // Solo permitir protocolos seguros
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-      return { valid: false, error: 'Only HTTP and HTTPS protocols are allowed' }
+      return { valid: false, error: 'Solo se permiten enlaces http o https' }
     }
     
     // Bloquear URLs con credenciales
     if (url.username || url.password) {
-      return { valid: false, error: 'URLs with credentials are not allowed' }
+      return { valid: false, error: 'No se permiten enlaces con usuario o contraseña' }
     }
     
     return { valid: true, sanitized: url.toString() }
   } catch {
-    return { valid: false, error: 'Invalid URL format' }
+    return { valid: false, error: 'El enlace no es válido' }
   }
 }
 
@@ -66,6 +61,9 @@ export function validateUUID(input: string): { valid: boolean; error?: string } 
   return { valid: true }
 }
 
+// Los GIF se suben sin comprimir para conservar la animación
+const MAX_GIF_SIZE_MB = 5
+
 // Validación de archivos
 export function validateFile(file: File, options: {
   maxSizeMB?: number
@@ -74,33 +72,22 @@ export function validateFile(file: File, options: {
   const { maxSizeMB = 5, allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] } = options
   
   if (!file) {
-    return { valid: false, error: 'File is required' }
+    return { valid: false, error: 'Selecciona un archivo' }
   }
   
   if (file.size > maxSizeMB * 1024 * 1024) {
-    return { valid: false, error: `File size must not exceed ${maxSizeMB}MB` }
+    return { valid: false, error: `El archivo no puede superar los ${maxSizeMB}MB` }
   }
   
+  if (file.type === 'image/gif' && file.size > MAX_GIF_SIZE_MB * 1024 * 1024) {
+    return { valid: false, error: `Los GIF no pueden superar los ${MAX_GIF_SIZE_MB}MB` }
+  }
+
   if (!allowedTypes.includes(file.type)) {
-    return { valid: false, error: `File type must be one of: ${allowedTypes.join(', ')}` }
+    return { valid: false, error: 'Formato no permitido. Usa PNG, JPG, GIF o WebP' }
   }
   
   return { valid: true }
-}
-
-// Sanitización de Markdown (prevenir XSS en markdown)
-export function sanitizeMarkdown(input: string): string {
-  // Remover tags HTML peligrosos
-  const dangerousTags = /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi
-  const dangerousEvents = /on\w+\s*=/gi
-  const javascriptProtocol = /javascript:/gi
-  
-  const sanitized = input
-    .replace(dangerousTags, '')
-    .replace(dangerousEvents, '')
-    .replace(javascriptProtocol, '')
-  
-  return sanitized
 }
 
 // Validación de rate limiting por usuario
@@ -159,30 +146,4 @@ export function validateEmail(email: string): { valid: boolean; error?: string }
   }
   
   return { valid: true }
-}
-
-// Protección contra SQL Injection (verificar patrones sospechosos)
-export function detectSQLInjection(input: string): boolean {
-  const sqlPatterns = [
-    /(')|(--)|(\;)|(\|\|)|(\*)/i,
-    /(union|select|insert|update|delete|drop|create|alter|exec|execute|script|javascript|iframe)/i,
-    /(or\s+\d+\s*=\s*\d+|and\s+\d+\s*=\s*\d+)/i,
-  ]
-  
-  return sqlPatterns.some(pattern => pattern.test(input))
-}
-
-// Validación segura de entrada con detección de SQL injection
-export function validateSecureInput(input: string, maxLength: number = 1000): { valid: boolean; error?: string; sanitized?: string } {
-  const stringValidation = validateString(input, { maxLength, allowHTML: false })
-  
-  if (!stringValidation.valid) {
-    return stringValidation
-  }
-  
-  if (detectSQLInjection(input)) {
-    return { valid: false, error: 'Input contains potentially malicious content' }
-  }
-  
-  return stringValidation
 }

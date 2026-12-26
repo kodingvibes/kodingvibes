@@ -1,12 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 
-interface Body {
-  apiKeyId?: string
-  groupId?: string
-  role?: 'member' | 'moderator'
-}
-
 export async function GET(request: Request) {
   const supabase = await createClient()
   const {
@@ -58,10 +52,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'No autenticado' }, { status: 401 })
   }
 
-  const body = (await request.json().catch(() => ({}))) as Body
-  const apiKeyId = (body.apiKeyId || '').trim()
-  const groupId = (body.groupId || '').trim()
-  const role = body.role === 'moderator' ? 'moderator' : 'member'
+  const body = await request.json().catch(() => ({}))
+  const apiKeyId = typeof body?.apiKeyId === 'string' ? body.apiKeyId.trim() : ''
+  const groupId = typeof body?.groupId === 'string' ? body.groupId.trim() : ''
+  const role = body?.role === 'moderator' ? 'moderator' : 'member'
 
   if (!apiKeyId || !groupId) {
     return NextResponse.json({ error: 'apiKeyId y groupId son requeridos' }, { status: 400 })

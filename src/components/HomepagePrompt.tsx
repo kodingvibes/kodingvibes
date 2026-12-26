@@ -201,8 +201,9 @@ export function HomepagePrompt() {
     return null;
   }
 
+  // On mobile it sits above the floating vote box and the create button.
   return (
-    <div className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96 rounded-xl border bg-card p-4 shadow-2xl">
+    <div className="fixed bottom-44 sm:bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96 rounded-xl border bg-card p-4 shadow-2xl">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="flex items-start gap-2">
           <div className="rounded-lg bg-primary/10 p-2">

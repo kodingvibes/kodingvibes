@@ -1,9 +1,10 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import Link from 'next/link'
-import { useRouter, useParams } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { useParams } from 'next/navigation'
+import { Link, useRouter } from '@/i18n/navigation'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { 
   Users, Lock, Globe, Plus, ArrowLeft, Hash,
   TrendingUp, Clock, Settings, UserPlus, LogOut,
@@ -15,16 +16,13 @@ import EventCard from '@/components/EventCard'
 import EventForm from '@/components/EventForm'
 import Image from 'next/image'
 import type { Tables } from '@/types/database'
-import type { User as SupabaseUser } from '@supabase/supabase-js'
-import { getPublicProfileHref } from '@/lib/profile'
-
-interface User extends SupabaseUser {
-  is_admin?: boolean
-}
+import type { User } from '@supabase/supabase-js'
+import { getEventStatus } from '@/lib/events'
+import { escapeLikePattern, getPublicProfileHref } from '@/lib/profile'
 
 type Group = Tables<'groups'>
 type Post = Tables<'posts'> & {
-  users: { name: string | null; username: string | null; email: string; avatar_url: string | null } | null
+  users: { name: string | null; username: string | null; avatar_url: string | null } | null
   comments: { count: number }[]
 }
 type GroupMember = {
@@ -52,6 +50,9 @@ type GroupTagRow = {
   color: string
 }
 
+const POSTS_PER_PAGE = 50
+const MEMBERS_PER_PAGE = 12
+
 const normalizeTagValue = (value: string) => value.toLowerCase().trim().replace(/\s+/g, '-')
 
 export default function GroupPage() {
@@ -61,9 +62,18 @@ export default function GroupPage() {
   
   const [group, setGroup] = useState<Group | null>(null)
   const [posts, setPosts] = useState<PostWithCount[]>([])
+  const [hasMorePosts, setHasMorePosts] = useState(false)
+  const [loadingPosts, setLoadingPosts] = useState(false)
+  const postsRequestRef = useRef(0)
   const [members, setMembers] = useState<GroupMember[]>([])
+  const [memberTotal, setMemberTotal] = useState(0)
+  const [loadingMembers, setLoadingMembers] = useState(true)
   const [loading, setLoading] = useState(true)
   const [user, setUser] = useState<User | null>(null)
+  const [loadedVotes, setLoadedVotes] = useState<{
+    posts: PostWithCount[]
+    values: Record<string, number>
+  } | null>(null)
   const [isAdmin, setIsAdmin] = useState(false)
   const [isMember, setIsMember] = useState(false)
   const [userRole, setUserRole] = useState<string | null>(null)
@@ -75,160 +85,254 @@ export default function GroupPage() {
   const [showEventForm, setShowEventForm] = useState(false)
   const [eventFilter, setEventFilter] = useState<'upcoming' | 'past' | 'all'>('upcoming')
   const [tagStylesByKey, setTagStylesByKey] = useState<Record<string, { name: string; color: string }>>({})
-  const MEMBERS_PER_PAGE = 12
   const supabase = useMemo(() => createClient(), [])
 
+  // One query for the votes of all loaded posts instead of one per card.
   useEffect(() => {
-    const fetchGroupData = async () => {
-      const { data: { user: currentUser } } = await supabase.auth.getUser()
-      setUser(currentUser)
+    let cancelled = false
 
-      if (currentUser) {
-        const { data: userRoleData } = await supabase
-          .from('users')
-          .select('is_admin')
-          .eq('id', currentUser.id)
-          .single()
+    const loadVotes = async () => {
+      const values: Record<string, number> = {}
 
-        setIsAdmin(Boolean(userRoleData?.is_admin))
-      } else {
-        setIsAdmin(false)
+      if (user && posts.length > 0) {
+        const { data, error } = await supabase
+          .from('votes')
+          .select('post_id, value')
+          .eq('user_id', user.id)
+          .in('post_id', posts.map((post) => post.id))
+
+        if (error) console.error('Error fetching votes:', error)
+        for (const vote of data ?? []) values[vote.post_id] = vote.value
       }
 
-      // Fetch group
-      const { data: groupData } = await supabase
-        .from('groups')
-        .select('*')
-        .eq('slug', slug)
-        .eq('is_active', true)
-        .single()
+      if (!cancelled) setLoadedVotes({ posts, values })
+    }
+
+    loadVotes()
+
+    return () => {
+      cancelled = true
+    }
+  }, [user, posts, supabase])
+
+  const fetchPosts = useCallback(async (groupId: string, sort: 'popular' | 'recent', from = 0) => {
+    let query = supabase
+      .from('posts')
+      .select(`
+        *,
+        users:user_id (name, username, avatar_url),
+        comments:comments (count)
+      `)
+      .eq('group_id', groupId)
+      .eq('is_deleted', false)
+      .eq('status', 'published')
+      .eq('comments.is_deleted', false)
+      .gte('vote_count', 0)
+
+    if (sort === 'popular') {
+      query = query.order('vote_count', { ascending: false })
+    }
+
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + POSTS_PER_PAGE - 1)
+
+    if (error) {
+      console.error('Error fetching posts:', error)
+    }
+
+    return (data || []).map(post => ({
+      ...post,
+      comments_count: post.comments?.[0]?.count || 0
+    }))
+  }, [supabase])
+
+  const fetchEvents = useCallback(async (groupId: string) => {
+    const { data: eventsData } = await supabase
+      .from('events')
+      .select(`
+        *,
+        users:created_by (name, username),
+        attendees:event_attendees (count)
+      `)
+      .eq('group_id', groupId)
+      .order('start_date', { ascending: true })
+
+    return (eventsData || []).map(event => ({
+      ...event,
+      attendee_count: event.attendees?.[0]?.count || 0
+    }))
+  }, [supabase])
+
+  useEffect(() => {
+    let cancelled = false
+    // Invalida cualquier carga de posts pendiente del canal anterior
+    postsRequestRef.current++
+
+    const fetchGroupData = async () => {
+      const [{ data: { user: currentUser } }, { data: groupData }] = await Promise.all([
+        supabase.auth.getUser(),
+        supabase
+          .from('groups')
+          .select('*')
+          .eq('slug', slug)
+          .eq('is_active', true)
+          .maybeSingle(),
+      ])
+      if (cancelled) return
 
       if (!groupData) {
         router.push('/channels')
         return
       }
 
+      const [userData, membership, { data: tagRows }] = await Promise.all([
+        currentUser
+          ? supabase
+              .from('users')
+              .select('is_admin')
+              .eq('id', currentUser.id)
+              .maybeSingle()
+              .then(({ data }) => data)
+          : null,
+        currentUser
+          ? supabase
+              .from('group_members')
+              .select('role')
+              .eq('group_id', groupData.id)
+              .eq('user_id', currentUser.id)
+              .maybeSingle()
+              .then(({ data }) => data)
+          : null,
+        supabase
+          .from('group_tags')
+          .select('group_id, name, color')
+          .eq('group_id', groupData.id),
+      ])
+      if (cancelled) return
+
+      const userIsAdmin = Boolean(userData?.is_admin)
+      const canView =
+        groupData.is_public ||
+        Boolean(membership) ||
+        userIsAdmin ||
+        (currentUser !== null && groupData.created_by === currentUser.id)
+
+      const [initialPosts, initialEvents] = canView
+        ? await Promise.all([fetchPosts(groupData.id, 'recent'), fetchEvents(groupData.id)])
+        : [[], []]
+      if (cancelled) return
+
+      const nextTagStyles: Record<string, { name: string; color: string }> = {}
+      for (const tag of (tagRows || []) as GroupTagRow[]) {
+        nextTagStyles[`${tag.group_id}:${normalizeTagValue(tag.name)}`] = { name: tag.name, color: tag.color }
+      }
+
+      setUser(currentUser)
       setGroup(groupData)
-
-      // Check membership
-      let membershipData = null
-      if (currentUser) {
-        const { data: membership } = await supabase
-          .from('group_members')
-          .select('*')
-          .eq('group_id', groupData.id)
-          .eq('user_id', currentUser.id)
-          .single()
-
-        if (membership) {
-          membershipData = membership
-          setIsMember(true)
-          setUserRole(membership.role)
-        }
-      }
-
-      // Fetch members (without join to avoid RLS recursion)
-      const { data: membersData, error: membersError } = await supabase
-        .from('group_members')
-        .select('id, role, joined_at, user_id')
-        .eq('group_id', groupData.id)
-        .order('joined_at', { ascending: false })
-
-      if (membersError) {
-        console.error('Error fetching members:', membersError)
-      }
-
-      // Fetch usernames separately if we have members
-      let membersWithUsers: GroupMember[] = []
-      if (membersData && membersData.length > 0) {
-        const userIds = membersData.map(m => m.user_id)
-        
-        const { data: usersData } = await supabase
-          .from('users')
-          .select('id, username')
-          .in('id', userIds)
-
-        const usersMap = new Map(usersData?.map(u => [u.id, u.username]) || [])
-        
-        membersWithUsers = membersData.map(member => ({
-          ...member,
-          users: { username: usersMap.get(member.user_id) || null }
-        }))
-      }
-      
-      setMembers(membersWithUsers)
-
-      // Fetch posts if user is member or group is public
-      if (groupData.is_public || membershipData) {
-        const { data: postsData } = await supabase
-          .from('posts')
-          .select(`
-            *,
-            users:user_id (name, username, email, avatar_url),
-            comments:comments (count)
-          `)
-          .eq('group_id', groupData.id)
-          .eq('is_deleted', false)
-          .eq('status', 'published')
-          .gte('vote_count', 0)
-
-        const postsWithCount = (postsData || []).map(post => ({
-          ...post,
-          comments_count: post.comments?.[0]?.count || 0
-        }))
-
-        setPosts(postsWithCount)
-
-        const uniqueGroupIds = Array.from(
-          new Set((postsData || []).map((post) => post.group_id).filter((groupId): groupId is string => Boolean(groupId)))
-        )
-
-        if (uniqueGroupIds.length > 0) {
-          const { data: tagRows } = await supabase
-            .from('group_tags')
-            .select('group_id, name, color')
-            .in('group_id', uniqueGroupIds)
-
-          const nextTagStyles: Record<string, { name: string; color: string }> = {}
-
-          for (const tag of (tagRows || []) as GroupTagRow[]) {
-            const key = `${tag.group_id}:${normalizeTagValue(tag.name)}`
-            nextTagStyles[key] = { name: tag.name, color: tag.color }
-          }
-
-          setTagStylesByKey(nextTagStyles)
-        } else {
-          setTagStylesByKey({})
-        }
-
-        // Fetch events
-        const { data: eventsData } = await supabase
-          .from('events')
-          .select(`
-            *,
-            users:created_by (name, username),
-            attendees:event_attendees (count)
-          `)
-          .eq('group_id', groupData.id)
-          .order('start_date', { ascending: true })
-        
-        const eventsWithCount = (eventsData || []).map(event => ({
-          ...event,
-          attendee_count: event.attendees?.[0]?.count || 0
-        }))
-        
-        setEvents(eventsWithCount)
-      }
-
+      setIsAdmin(userIsAdmin)
+      setIsMember(Boolean(membership))
+      setUserRole(membership?.role ?? null)
+      setTagStylesByKey(nextTagStyles)
+      setSortBy('recent')
+      setPosts(initialPosts)
+      setHasMorePosts(initialPosts.length === POSTS_PER_PAGE)
+      setLoadingPosts(false)
+      setMemberSearch('')
+      setMemberPage(1)
+      setEvents(initialEvents)
       setLoading(false)
     }
 
     fetchGroupData()
-  }, [slug, router, supabase])
+    return () => {
+      cancelled = true
+    }
+  }, [slug, router, supabase, fetchPosts, fetchEvents])
+
+  const groupId = group?.id
+  const userId = user?.id
+
+  // Los miembros solo se cargan al abrir su pestaña y de página en página: el
+  // canal por defecto incluye a todos los usuarios del sitio.
+  useEffect(() => {
+    if (activeTab !== 'members' || !groupId || !userId) return
+
+    let cancelled = false
+    const search = memberSearch.trim()
+
+    const fetchMembers = async () => {
+      setLoadingMembers(true)
+      const from = (memberPage - 1) * MEMBERS_PER_PAGE
+
+      let query = supabase
+        .from('group_members')
+        .select('id, role, joined_at, user_id, users!inner(username)', { count: 'exact' })
+        .eq('group_id', groupId)
+
+      if (search) {
+        query = query.ilike('users.username', `%${escapeLikePattern(search)}%`)
+      }
+
+      const { data, count, error } = await query
+        .order('joined_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + MEMBERS_PER_PAGE - 1)
+      if (cancelled) return
+
+      if (error) {
+        console.error('Error fetching members:', error)
+      }
+
+      setMembers(data || [])
+      setMemberTotal(count || 0)
+      setLoadingMembers(false)
+    }
+
+    const timer = setTimeout(fetchMembers, search ? 300 : 0)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [activeTab, groupId, userId, isMember, memberSearch, memberPage, supabase])
+
+  const handleSortChange = async (nextSort: 'popular' | 'recent') => {
+    if (!group || nextSort === sortBy) return
+
+    setSortBy(nextSort)
+    const requestId = ++postsRequestRef.current
+    setLoadingPosts(true)
+    const nextPosts = await fetchPosts(group.id, nextSort)
+    // Descarta la respuesta si mientras tanto se pidió otro orden
+    if (requestId !== postsRequestRef.current) return
+
+    setPosts(nextPosts)
+    setHasMorePosts(nextPosts.length === POSTS_PER_PAGE)
+    setLoadingPosts(false)
+  }
+
+  const handleLoadMorePosts = async () => {
+    if (!group) return
+
+    const requestId = ++postsRequestRef.current
+    setLoadingPosts(true)
+    const nextPosts = await fetchPosts(group.id, sortBy, posts.length)
+    if (requestId !== postsRequestRef.current) return
+
+    // Un post nuevo desplaza las páginas y puede repetir el último ya cargado
+    setPosts(prev => {
+      const loadedIds = new Set(prev.map(post => post.id))
+      return [...prev, ...nextPosts.filter(post => !loadedIds.has(post.id))]
+    })
+    setHasMorePosts(nextPosts.length === POSTS_PER_PAGE)
+    setLoadingPosts(false)
+  }
 
   const handleJoinGroup = async () => {
     if (!user) {
-      alert('Debes iniciar sesión para unirte a un canal')
+      // El Header abre el modal de acceso sin salir de la página
+      window.dispatchEvent(new Event('kv:auth-required'))
       return
     }
 
@@ -239,31 +343,13 @@ export default function GroupPage() {
       .insert({ group_id: group.id, user_id: user.id })
 
     if (error) {
-      alert('Error al unirse al canal: ' + error.message)
+      console.error('Error joining channel:', error)
+      alert(getDbErrorMessage(error, 'Error al unirse al canal'))
       return
     }
 
     setIsMember(true)
     setUserRole('member')
-    
-    // Refresh to show posts
-    const { data: postsData } = await supabase
-      .from('posts')
-      .select(`
-        *,
-        users:user_id (name, username, email, avatar_url),
-        comments:comments (count)
-      `)
-      .eq('group_id', group.id)
-      .eq('is_deleted', false)
-      .eq('status', 'published')
-
-    const postsWithCount = (postsData || []).map(post => ({
-      ...post,
-      comments_count: post.comments?.[0]?.count || 0
-    }))
-
-    setPosts(postsWithCount)
   }
 
   const handleLeaveGroup = async () => {
@@ -276,42 +362,24 @@ export default function GroupPage() {
       .eq('user_id', user.id)
 
     if (error) {
-      alert('Error al salir del canal: ' + error.message)
+      console.error('Error leaving channel:', error)
+      alert(getDbErrorMessage(error, 'Error al salir del canal'))
       return
     }
 
     setIsMember(false)
     setUserRole(null)
-    setPosts([])
-    setEvents([])
+    if (!group.is_public && !isAdmin) {
+      setPosts([])
+      setHasMorePosts(false)
+      setEvents([])
+    }
   }
 
   const refreshEvents = async () => {
     if (!group) return
-    const { data: eventsData } = await supabase
-      .from('events')
-      .select(`
-        *,
-        users:created_by (name, username),
-        attendees:event_attendees (count)
-      `)
-      .eq('group_id', group.id)
-      .order('start_date', { ascending: true })
-    
-    const eventsWithCount = (eventsData || []).map(event => ({
-      ...event,
-      attendee_count: event.attendees?.[0]?.count || 0
-    }))
-    
-    setEvents(eventsWithCount)
+    setEvents(await fetchEvents(group.id))
   }
-
-  const sortedPosts = [...posts].sort((a, b) => {
-    if (sortBy === 'popular') {
-      return b.vote_count - a.vote_count
-    }
-    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-  })
 
   if (loading) {
     return (
@@ -341,11 +409,11 @@ export default function GroupPage() {
     )
   }
 
-  const canViewContent = group.is_public || isMember
-  const isGroupCreator = group.created_by === user?.id
-  const hasAdminAccess = userRole === 'admin' || isAdmin || Boolean(user?.is_admin)
-  const isModerator = userRole === 'moderator'
-  const canManageGroup = isGroupCreator || hasAdminAccess || isModerator
+  const isGroupCreator = Boolean(user) && group.created_by === user?.id
+  const canViewContent = group.is_public || isMember || isGroupCreator || isAdmin
+  const canManageGroup = isGroupCreator || isAdmin || userRole === 'admin' || userRole === 'moderator'
+  // A los canales privados solo se entra si un administrador te agrega
+  const canJoin = !isMember && !group.is_default && (group.is_public || isGroupCreator)
 
   return (
     <main className="min-h-screen bg-background">
@@ -433,28 +501,25 @@ export default function GroupPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              {isMember ? (
-                <>
-                  {canManageGroup && (
-                    <Link
-                      href={`/channel/${slug}/admin`}
-                      className="inline-flex items-center gap-2 bg-white/20 hover:bg-white/30 text-white px-4 py-2 rounded-full font-medium transition-colors"
-                    >
-                      <Settings className="h-4 w-4" />
-                      Administrar
-                    </Link>
-                  )}
-                  {!group.is_default && (
-                    <button
-                      onClick={handleLeaveGroup}
-                      className="inline-flex items-center gap-2 bg-white/20 hover:bg-white/30 text-white px-4 py-2 rounded-full font-medium transition-colors"
-                    >
-                      <LogOut className="h-4 w-4" />
-                      Salir
-                    </button>
-                  )}
-                </>
-              ) : !group.is_default ? (
+              {canManageGroup && (
+                <Link
+                  href={`/channel/${slug}/admin`}
+                  className="inline-flex items-center gap-2 bg-white/20 hover:bg-white/30 text-white px-4 py-2 rounded-full font-medium transition-colors"
+                >
+                  <Settings className="h-4 w-4" />
+                  Administrar
+                </Link>
+              )}
+              {isMember && !group.is_default && !isGroupCreator && (
+                <button
+                  onClick={handleLeaveGroup}
+                  className="inline-flex items-center gap-2 bg-white/20 hover:bg-white/30 text-white px-4 py-2 rounded-full font-medium transition-colors"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Salir
+                </button>
+              )}
+              {canJoin && (
                 <button
                   onClick={handleJoinGroup}
                   className="inline-flex items-center gap-2 bg-white text-indigo-600 px-6 py-2 rounded-full font-semibold hover:bg-white/90 transition-colors"
@@ -462,7 +527,7 @@ export default function GroupPage() {
                   <UserPlus className="h-5 w-5" />
                   Unirse
                 </button>
-              ) : null}
+              )}
             </div>
           </div>
 
@@ -518,7 +583,7 @@ export default function GroupPage() {
             <div className="flex items-center justify-between gap-2 mb-6">
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setSortBy('popular')}
+                  onClick={() => handleSortChange('popular')}
                   className={`flex items-center gap-2 px-4 py-2 rounded-full font-medium text-sm transition-colors ${
                     sortBy === 'popular'
                       ? 'bg-primary text-primary-foreground'
@@ -529,7 +594,7 @@ export default function GroupPage() {
                   <span>Populares</span>
                 </button>
                 <button
-                  onClick={() => setSortBy('recent')}
+                  onClick={() => handleSortChange('recent')}
                   className={`flex items-center gap-2 px-4 py-2 rounded-full font-medium text-sm transition-colors ${
                     sortBy === 'recent'
                       ? 'bg-primary text-primary-foreground'
@@ -561,28 +626,32 @@ export default function GroupPage() {
                 <h3 className="text-lg font-semibold text-foreground mb-2">
                   Canal privado
                 </h3>
-                <p className="text-muted-foreground mb-4">
-                  Únete a este canal para ver y publicar contenido
+                <p className="text-muted-foreground">
+                  Solo entran las personas que agregue un administrador del canal
                 </p>
-                <button
-                  onClick={handleJoinGroup}
-                  className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-6 py-2 rounded-full font-medium hover:opacity-90 transition-opacity"
-                >
-                  <UserPlus className="h-5 w-5" />
-                  Unirse al canal
-                </button>
               </div>
-            ) : sortedPosts.length > 0 ? (
+            ) : posts.length > 0 ? (
               <div className="space-y-4">
-                {sortedPosts.map((post) => (
+                {posts.map((post) => (
                   <PostCard
                     key={post.id}
                     post={post}
                     currentUserId={user?.id ?? null}
-                    isAdmin={hasAdminAccess}
+                    isAdmin={isAdmin}
                     tagStylesByKey={tagStylesByKey}
+                    initialUserVote={loadedVotes?.values[post.id] ?? null}
+                    votesReady={loadedVotes?.posts === posts}
                   />
                 ))}
+                {hasMorePosts && (
+                  <button
+                    onClick={handleLoadMorePosts}
+                    disabled={loadingPosts}
+                    className="block mx-auto px-6 py-2 border border-border rounded-full text-sm font-medium hover:bg-muted disabled:opacity-50 transition-colors"
+                  >
+                    {loadingPosts ? 'Cargando...' : 'Cargar más'}
+                  </button>
+                )}
               </div>
             ) : (
               <div className="text-center py-16 bg-card rounded-xl border border-border border-dashed">
@@ -623,24 +692,15 @@ export default function GroupPage() {
               </div>
             </div>
 
-            {/* Lista de miembros filtrada y paginada */}
+            {/* Lista de miembros paginada */}
             {(() => {
-              const filteredMembers = members.filter(member => {
-                if (!memberSearch.trim()) return true
-                const username = member.users?.username || ''
-                return username.toLowerCase().includes(memberSearch.toLowerCase())
-              })
-              const totalPages = Math.ceil(filteredMembers.length / MEMBERS_PER_PAGE)
-              const paginatedMembers = filteredMembers.slice(
-                (memberPage - 1) * MEMBERS_PER_PAGE,
-                memberPage * MEMBERS_PER_PAGE
-              )
+              const totalPages = Math.ceil(memberTotal / MEMBERS_PER_PAGE)
 
               return (
                 <>
-                  {paginatedMembers.length > 0 ? (
+                  {members.length > 0 ? (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                      {paginatedMembers.map((member) => (
+                      {members.map((member) => (
                         <div 
                           key={member.id} 
                           className="bg-card border border-border rounded-lg p-3 flex flex-col items-center gap-2 hover:border-primary/50 transition-colors"
@@ -680,7 +740,7 @@ export default function GroupPage() {
                     <div className="text-center py-12 bg-card rounded-xl border border-border border-dashed">
                       <Users className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
                       <p className="text-muted-foreground">
-                        {memberSearch ? 'No se encontraron miembros' : 'No hay miembros aún'}
+                        {loadingMembers ? 'Cargando...' : memberSearch ? 'No se encontraron miembros' : 'No hay miembros aún'}
                       </p>
                     </div>
                   )}
@@ -734,7 +794,7 @@ export default function GroupPage() {
 
                   {/* Info de resultados */}
                   <p className="text-center text-sm text-muted-foreground mt-4">
-                    {filteredMembers.length} {filteredMembers.length === 1 ? 'miembro' : 'miembros'}
+                    {memberTotal} {memberTotal === 1 ? 'miembro' : 'miembros'}
                     {memberSearch && ` encontrados`}
                   </p>
                 </>
@@ -795,14 +855,12 @@ export default function GroupPage() {
             {(() => {
               const filteredEvents = events.filter(event => {
                 if (eventFilter === 'all') return true
-                if (eventFilter === 'upcoming') {
-                  return event.status === 'upcoming' || event.status === 'ongoing'
-                }
-                if (eventFilter === 'past') {
-                  return event.status === 'completed' || event.status === 'cancelled'
-                }
-                return true
+                const status = getEventStatus(event)
+                const isPast = status === 'completed' || status === 'cancelled'
+                return eventFilter === 'past' ? isPast : !isPast
               })
+              // Llegan en orden ascendente; de los pasados interesa el más reciente
+              if (eventFilter === 'past') filteredEvents.reverse()
 
               return (
                 <>
@@ -814,21 +872,14 @@ export default function GroupPage() {
                       <h3 className="text-lg font-semibold text-foreground mb-2">
                         Canal privado
                       </h3>
-                      <p className="text-muted-foreground mb-4">
-                        Únete a este canal para ver los eventos
+                      <p className="text-muted-foreground">
+                        Solo entran las personas que agregue un administrador del canal
                       </p>
-                      <button
-                        onClick={handleJoinGroup}
-                        className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-6 py-2 rounded-full font-medium hover:opacity-90 transition-opacity"
-                      >
-                        <UserPlus className="h-5 w-5" />
-                        Unirse al canal
-                      </button>
                     </div>
                   ) : filteredEvents.length > 0 ? (
                     <div className="space-y-4">
                       {filteredEvents.map((event) => (
-                        <EventCard key={event.id} event={event} groupSlug={slug} />
+                        <EventCard key={event.id} event={event} />
                       ))}
                     </div>
                   ) : (

@@ -1,13 +1,16 @@
 import { createClient } from '@/lib/supabase/server'
 import Image from 'next/image'
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { setRequestLocale } from 'next-intl/server'
+import { Link } from '@/i18n/navigation'
+import { escapeLikePattern } from '@/lib/profile'
 import { ArrowLeft, Calendar, FileText, MessageSquare, User as UserIcon } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
 interface PublicProfilePageProps {
   params: Promise<{
+    locale: string
     identifier: string
   }>
 }
@@ -86,9 +89,9 @@ const truncate = (value: string, maxLength: number) => {
 }
 
 export default async function PublicProfilePage({ params }: PublicProfilePageProps) {
-  const { identifier } = await params
+  const { locale, identifier } = await params
+  setRequestLocale(locale)
   const cleanedIdentifier = (identifier || '').trim()
-  const normalizedIdentifier = cleanedIdentifier.toLowerCase()
 
   if (!cleanedIdentifier) {
     notFound()
@@ -101,11 +104,13 @@ export default async function PublicProfilePage({ params }: PublicProfilePagePro
   const { data: byUsername } = await supabase
     .from('users')
     .select('id, username, name, avatar_url, banner_url, created_at')
-    .eq('username', normalizedIdentifier)
-    .maybeSingle()
+    .ilike('username', escapeLikePattern(cleanedIdentifier))
+    .order('created_at', { ascending: true })
+    .limit(10)
 
-  if (byUsername) {
-    profile = byUsername as PublicProfile
+  if (byUsername && byUsername.length > 0) {
+    // Pueden existir usernames antiguos que solo difieren en mayúsculas
+    profile = byUsername.find((user) => user.username === cleanedIdentifier) ?? byUsername[0]
   } else if (UUID_REGEX.test(cleanedIdentifier)) {
     const { data: byId } = await supabase
       .from('users')

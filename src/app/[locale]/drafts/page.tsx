@@ -1,23 +1,27 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { refreshPublicList } from '@/lib/revalidate'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
-import { FileText, Send, Trash2, Edit3, Clock, ArrowLeft } from 'lucide-react'
+import { useLocale } from 'next-intl'
+import { FileText, Send, Trash2, Edit3, Clock, ArrowLeft, AlertCircle } from 'lucide-react'
 import type { Tables } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
 
 type Post = Tables<'posts'> & {
-  users: { name: string | null; username: string | null; email: string } | null
+  users: { name: string | null; username: string | null } | null
   groups: { name: string; slug: string; color: string } | null
 }
 
 export default function DraftsPage() {
   const router = useRouter()
+  const locale = useLocale()
   const [drafts, setDrafts] = useState<Post[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const supabase = createClient()
 
   useEffect(() => {
@@ -25,15 +29,16 @@ export default function DraftsPage() {
       const { data: { user } } = await supabase.auth.getUser()
       
       if (!user) {
-        router.push('/auth')
+        // Carga completa: el Header solo lee auth_required al montarse
+        window.location.assign(`/${locale}?auth_required=1&next=/${locale}/drafts`)
         return
       }
 
-      const { data: draftsData } = await supabase
+      const { data: draftsData, error: draftsError } = await supabase
         .from('posts')
         .select(`
           *,
-          users:user_id (name, username, email),
+          users:user_id (name, username),
           groups:group_id (name, slug, color)
         `)
         .eq('user_id', user.id)
@@ -41,36 +46,54 @@ export default function DraftsPage() {
         .eq('is_deleted', false)
         .order('created_at', { ascending: false })
 
+      if (draftsError) {
+        console.error('Error fetching drafts:', draftsError)
+        setError('No se pudieron cargar tus borradores')
+      }
       setDrafts(draftsData || [])
       setLoading(false)
     }
 
     fetchDrafts()
-  }, [supabase, router])
+  }, [supabase, locale])
 
   const handlePublish = async (postId: string) => {
-    const { error } = await supabase
+    setError(null)
+    const { data, error: publishError } = await supabase
       .from('posts')
       .update({ status: 'published' })
       .eq('id', postId)
+      .select('id')
 
-    if (!error) {
-      setDrafts(drafts.filter(d => d.id !== postId))
-      router.push(`/post/${postId}`)
+    // Un UPDATE bloqueado por RLS no da error: devuelve 0 filas
+    if (publishError || !data?.length) {
+      console.error('Error publishing draft:', publishError)
+      setError(getDbErrorMessage(publishError, 'No se pudo publicar el borrador'))
+      return
     }
+
+    setDrafts(prev => prev.filter(d => d.id !== postId))
+    await refreshPublicList('posts')
+    router.push(`/post/${postId}`)
   }
 
   const handleDelete = async (postId: string) => {
     if (!confirm('¿Estás seguro de eliminar este borrador?')) return
 
-    const { error } = await supabase
+    setError(null)
+    const { data, error: deleteError } = await supabase
       .from('posts')
       .update({ is_deleted: true, deleted_at: new Date().toISOString() })
       .eq('id', postId)
+      .select('id')
 
-    if (!error) {
-      setDrafts(drafts.filter(d => d.id !== postId))
+    if (deleteError || !data?.length) {
+      console.error('Error deleting draft:', deleteError)
+      setError(getDbErrorMessage(deleteError, 'No se pudo eliminar el borrador'))
+      return
     }
+
+    setDrafts(prev => prev.filter(d => d.id !== postId))
   }
 
   const formatDate = (dateString: string) => {
@@ -117,6 +140,13 @@ export default function DraftsPage() {
             <h1 className="text-2xl font-bold text-foreground">Mis borradores</h1>
           </div>
         </div>
+
+        {error && (
+          <div role="alert" className="mb-6 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4 flex items-center gap-3">
+            <AlertCircle className="h-5 w-5 text-red-500 flex-shrink-0" />
+            <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+          </div>
+        )}
 
         {drafts.length === 0 ? (
           <div className="bg-card border border-border rounded-xl p-8 text-center">

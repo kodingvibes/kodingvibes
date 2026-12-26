@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Bell, Check, Trash2, ArrowUp, MessageCircle, MessageSquare, Ban, AlertTriangle, CheckCircle, XCircle, Users } from 'lucide-react';
-import Link from 'next/link';
+import { Link, useRouter } from '@/i18n/navigation';
 import { useNotifications, useNotificationPermission } from '@/hooks/useNotifications';
 import { Notification, NotificationType } from '@/types/notifications';
 import { formatDistanceToNow } from '@/lib/utils';
@@ -32,6 +32,7 @@ const notificationColors: Record<NotificationType, string> = {
 };
 
 export function NotificationBell() {
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const { 
@@ -42,7 +43,7 @@ export function NotificationBell() {
     markAllAsRead, 
     deleteNotification,
     refreshNotifications 
-  } = useNotifications();
+  } = useNotifications({ limit: 10 });
   const { permission, requestPermission } = useNotificationPermission();
 
   // Close dropdown when clicking outside
@@ -70,13 +71,13 @@ export function NotificationBell() {
     // Navigate based on notification type
     if (notification.type === 'group_request') {
       // Navigate to admin group requests page
-      window.location.href = '/admin/group-requests';
+      router.push('/admin/group-requests');
     } else if (notification.post_id) {
       // Navigate to the relevant post/comment
       const url = notification.comment_id 
         ? `/post/${notification.post_id}?comment=${notification.comment_id}`
         : `/post/${notification.post_id}`;
-      window.location.href = url;
+      router.push(url);
     }
     
     setIsOpen(false);
@@ -92,7 +93,8 @@ export function NotificationBell() {
           }
         }}
         className="relative p-2 rounded-lg hover:bg-muted transition-colors"
-        aria-label="Notificaciones"
+        aria-label={unreadCount > 0 ? `Notificaciones (${unreadCount} sin leer)` : 'Notificaciones'}
+        aria-expanded={isOpen}
       >
         <Bell className="h-5 w-5" />
         {unreadCount > 0 && (
@@ -113,6 +115,7 @@ export function NotificationBell() {
                   onClick={markAllAsRead}
                   className="p-1.5 hover:bg-muted rounded-md transition-colors"
                   title="Marcar todas como leídas"
+                  aria-label="Marcar todas como leídas"
                 >
                   <Check className="h-4 w-4" />
                 </button>
@@ -122,6 +125,7 @@ export function NotificationBell() {
                   onClick={requestPermission}
                   className="p-1.5 hover:bg-muted rounded-md transition-colors text-xs"
                   title="Habilitar notificaciones del navegador"
+                  aria-label="Habilitar notificaciones del navegador"
                 >
                   🔔
                 </button>
@@ -146,51 +150,53 @@ export function NotificationBell() {
                 {notifications.map((notification) => (
                   <div
                     key={notification.id}
-                    className={`p-3 hover:bg-muted/50 transition-colors cursor-pointer group ${
+                    className={`p-3 hover:bg-muted/50 transition-colors group ${
                       !notification.is_read ? 'bg-muted/30' : ''
                     }`}
-                    onClick={() => handleNotificationClick(notification)}
                   >
                     <div className="flex items-start gap-3">
-                      {/* Icon */}
-                      <div className={`p-2 rounded-lg ${notificationColors[notification.type]}`}>
-                        {notificationIcons[notification.type]}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleNotificationClick(notification)}
+                        className="flex flex-1 items-start gap-3 min-w-0 text-left"
+                      >
+                        {/* Icon */}
+                        <span className={`p-2 rounded-lg ${notificationColors[notification.type]}`}>
+                          {notificationIcons[notification.type]}
+                        </span>
 
-                      {/* Content */}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium line-clamp-1">
-                          {notification.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">
-                          {notification.message}
-                        </p>
-                        <p className="text-[10px] text-muted-foreground mt-1">
-                          {formatDistanceToNow(notification.created_at)}
-                        </p>
-                      </div>
+                        {/* Content */}
+                        <span className="block flex-1 min-w-0">
+                          {!notification.is_read && <span className="sr-only">Sin leer: </span>}
+                          <span className="text-sm font-medium line-clamp-1">
+                            {notification.title}
+                          </span>
+                          <span className="text-xs text-muted-foreground line-clamp-2 mt-0.5">
+                            {notification.message}
+                          </span>
+                          <span className="block text-[10px] text-muted-foreground mt-1">
+                            {formatDistanceToNow(notification.created_at)}
+                          </span>
+                        </span>
+                      </button>
 
                       {/* Actions */}
-                      <div className="flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex flex-col gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                         {!notification.is_read && (
                           <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              markAsRead(notification.id);
-                            }}
+                            onClick={() => markAsRead(notification.id)}
                             className="p-1 hover:bg-muted rounded"
                             title="Marcar como leída"
+                            aria-label="Marcar como leída"
                           >
                             <Check className="h-3 w-3" />
                           </button>
                         )}
                         <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteNotification(notification.id);
-                          }}
+                          onClick={() => deleteNotification(notification.id)}
                           className="p-1 hover:bg-muted rounded text-destructive"
                           title="Eliminar"
+                          aria-label="Eliminar notificación"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>

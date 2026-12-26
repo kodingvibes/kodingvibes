@@ -2,6 +2,9 @@ import createNextIntlPlugin from 'next-intl/plugin';
 
 const withNextIntl = createNextIntlPlugin('./src/i18n.ts');
 
+// React Refresh evalúa código en desarrollo; producción no lo necesita.
+const scriptEval = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
@@ -90,7 +93,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://vercel.live blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.supabase.co https://*.googleusercontent.com https://img.youtube.com https://i.ytimg.com data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://vercel.live; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://www.google.com; worker-src 'self' blob:; upgrade-insecure-requests;",
+            value: `default-src 'self'; script-src 'self'${scriptEval} 'unsafe-inline' https://vercel.live blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.supabase.co https://*.googleusercontent.com https://img.youtube.com https://i.ytimg.com data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://vercel.live; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://late.kodingvibes.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://www.google.com; worker-src 'self' blob:; upgrade-insecure-requests;`,
           },
         ],
       },

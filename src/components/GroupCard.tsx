@@ -1,5 +1,5 @@
 import Image from 'next/image'
-import Link from 'next/link'
+import { Link } from '@/i18n/navigation'
 import { Users, Lock, Globe, Home, ArrowRight } from 'lucide-react'
 import GroupJoinButton from '@/components/GroupJoinButton'
 import type { Tables } from '@/types/database'
@@ -9,6 +9,7 @@ export type Group = Tables<'groups'>
 export interface GroupWithMembership extends Group {
   is_member?: boolean
   member_role?: string
+  is_creator?: boolean
 }
 
 /**
@@ -20,10 +21,8 @@ export interface GroupWithMembership extends Group {
  */
 export default function GroupCard({
   group,
-  locale,
 }: {
   group: GroupWithMembership
-  locale: string
 }) {
   const isMember = Boolean(group.is_member)
 
@@ -76,7 +75,7 @@ export default function GroupCard({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-semibold text-foreground">
-                  <Link href={`/${locale}/channel/${group.slug}`} className="hover:underline">
+                  <Link href={`/channel/${group.slug}`} className="hover:underline">
                     {group.name}
                   </Link>
                 </h3>
@@ -110,7 +109,7 @@ export default function GroupCard({
 
         <div className="flex items-center gap-2 mt-auto pt-4">
           <Link
-            href={`/${locale}/channel/${group.slug}`}
+            href={`/channel/${group.slug}`}
             className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-muted hover:bg-muted/80 text-foreground rounded-lg font-medium transition-colors text-sm"
           >
             Ver canal
@@ -122,6 +121,7 @@ export default function GroupCard({
             groupName={group.name}
             isMember={isMember}
             isDefault={group.is_default}
+            isCreator={Boolean(group.is_creator)}
           />
         </div>
       </div>

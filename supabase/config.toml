@@ -1,0 +1,4 @@
+# notify-email is called by a database trigger, which has no JWT. It
+# authenticates with the x-webhook-secret header instead.
+[functions.notify-email]
+verify_jwt = false

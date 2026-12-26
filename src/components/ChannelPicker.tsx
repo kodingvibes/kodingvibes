@@ -93,6 +93,7 @@ export default function ChannelPicker({
         type="button"
         onClick={() => !disabled && setIsOpen((prev) => !prev)}
         disabled={disabled}
+        aria-expanded={isOpen}
         className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg border-2 text-left transition-all ${
           disabled
             ? 'border-border bg-muted cursor-not-allowed opacity-50'
@@ -159,6 +160,7 @@ export default function ChannelPicker({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={placeholder}
+                aria-label="Buscar canal"
                 className="w-full pl-9 pr-3 py-2 text-sm bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>

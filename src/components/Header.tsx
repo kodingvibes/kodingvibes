@@ -2,14 +2,14 @@
 
 import { createClient } from '@/lib/supabase/client'
 import { User } from '@supabase/supabase-js'
-import Link from 'next/link'
 import Image from 'next/image'
-import { useRouter } from 'next/navigation'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState, useRef } from 'react'
 import { Plus, Sun, Moon, LogOut, User as UserIcon, Settings, Hash, Crown, Gamepad2, Menu, X, FileText, MessageCircle } from 'lucide-react'
 import { useTheme } from '@/providers/theme-provider'
 import { LogoFull } from '@/components/icons/Logo'
 import { NotificationBell } from '@/components/NotificationBell'
+import { unsubscribeFromPushNotifications } from '@/lib/push-notifications'
 import { useTranslations } from 'next-intl'
 
 interface ChannelInfo {
@@ -46,8 +46,8 @@ export default function Header() {
   // rendering (Suspense bailout), leaving clients without JS — and users
   // without JS at all, e.g. terminal browsers — with an empty document.
   const [authRequired, setAuthRequired] = useState(false)
-  const [nextFromUrl, setNextFromUrl] = useState<string | null>(null)
   const [showAuthModal, setShowAuthModal] = useState(false)
+  const [authForChat, setAuthForChat] = useState(false)
   
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
@@ -67,7 +67,17 @@ export default function Header() {
 
     const params = new URLSearchParams(window.location.search)
     setAuthRequired(params.get('auth_required') === '1')
-    setNextFromUrl(params.get('next'))
+    setAuthForChat(params.get('auth_required') === '1')
+
+    // Any component can ask for the login modal, e.g. "Unirse" while logged
+    // out. The modal is also set here so it reopens after being dismissed.
+    const requestAuth = () => {
+      setAuthForChat(false)
+      setAuthRequired(true)
+      setShowAuthModal(true)
+    }
+    window.addEventListener('kv:auth-required', requestAuth)
+    return () => window.removeEventListener('kv:auth-required', requestAuth)
   }, [])
 
   useEffect(() => {
@@ -84,6 +94,15 @@ export default function Header() {
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  // Bumped to reload the channel menu after a channel is created.
+  const [channelsVersion, setChannelsVersion] = useState(0)
+
+  useEffect(() => {
+    const reload = () => setChannelsVersion((version) => version + 1)
+    window.addEventListener('kv:channels-changed', reload)
+    return () => window.removeEventListener('kv:channels-changed', reload)
+  }, [])
+
   useEffect(() => {
     const getUser = async () => {
       const { data: { user } } = await supabase.auth.getUser()
@@ -95,30 +114,31 @@ export default function Header() {
             ? user.user_metadata.avatar_url.trim()
             : null
 
-        const { data: userData } = await supabase
-          .from('users')
-          .select('is_admin, avatar_url')
-          .eq('id', user.id)
-          .single()
-        
+        const [{ data: userData }, { data: memberships }] = await Promise.all([
+          supabase
+            .from('users')
+            .select('is_admin, avatar_url')
+            .eq('id', user.id)
+            .single(),
+          supabase
+            .from('group_members')
+            .select(`
+              role,
+              groups (
+                id,
+                name,
+                slug,
+                color,
+                banner_url,
+                icon_url
+              )
+            `)
+            .eq('user_id', user.id)
+            .in('role', ['owner', 'admin', 'moderator', 'mod']),
+        ])
+
         setIsAdmin(userData?.is_admin || false)
         setProfileAvatarUrl(userData?.avatar_url || metadataAvatar)
-
-        const { data: memberships } = await supabase
-          .from('group_members')
-          .select(`
-            role,
-            groups (
-              id,
-              name,
-              slug,
-              color,
-              banner_url,
-              icon_url
-            )
-          `)
-          .eq('user_id', user.id)
-          .in('role', ['owner', 'admin', 'moderator', 'mod'])
 
         if (memberships) {
           const channels: ChannelInfo[] = memberships
@@ -153,15 +173,21 @@ export default function Header() {
     })
 
     return () => subscription.unsubscribe()
-  }, [supabase])
+  }, [supabase, channelsVersion])
 
   const handleLogin = async () => {
     const baseUrl = window.location.origin.replace(/\/$/, '')
-    const next = nextFromUrl || (typeof window !== 'undefined' ? localStorage.getItem('late_redirect') : null)
-    if (next) localStorage.setItem('late_redirect', next)
-    const redirectTo = next
-      ? `${baseUrl}/auth/callback?next=${encodeURIComponent(next)}`
-      : `${baseUrl}/auth/callback`
+    const { pathname, search } = window.location
+    const requestedNext = new URLSearchParams(search).get('next')
+    let next = pathname + search
+    if (requestedNext?.startsWith('/') && !requestedNext.startsWith('//')) {
+      next = requestedNext
+    } else if (pathname.includes('/auth/auth-code-error')) {
+      next = '/'
+    }
+    // Left behind by older versions, which sent every later login to the chat.
+    localStorage.removeItem('late_redirect')
+    const redirectTo = `${baseUrl}/auth/callback?next=${encodeURIComponent(next)}`
     
     setShowAuthModal(false)
     
@@ -185,6 +211,11 @@ export default function Header() {
   }, [authRequired, user, mounted])
 
   const handleLogout = async () => {
+    // Needs the session, so it runs before signOut(). Never block the logout.
+    await Promise.race([
+      unsubscribeFromPushNotifications().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ])
     await supabase.auth.signOut()
     setIsMenuOpen(false)
     setIsMobileMenuOpen(false)
@@ -197,11 +228,11 @@ export default function Header() {
     const iframe = document.createElement('iframe')
     iframe.src = lateIrcUrl
     iframe.style.display = 'none'
+    // Short grace after load: the SPA clears its storage once it has booted.
+    iframe.onload = () => setTimeout(() => iframe.remove(), 1000)
+    setTimeout(() => iframe.remove(), 10000)
     document.body.appendChild(iframe)
-    setTimeout(() => {
-      iframe.remove()
-      router.refresh()
-    }, 1500)
+    router.refresh()
   }
 
   return (
@@ -232,13 +263,13 @@ export default function Header() {
                   <Hash className="h-4 w-4" />
                   {t('groups')}
                 </Link>
-                <Link
+                <a
                   href={netRunUrl}
                   className="flex items-center gap-2 px-3 py-2 rounded-full hover:bg-muted transition-colors text-sm font-medium text-foreground"
                 >
                   <Gamepad2 className="h-4 w-4" />
                   {t('cardGame')}
-                </Link>
+                </a>
               </div>
 
               <button
@@ -276,6 +307,8 @@ export default function Header() {
                 <div className="relative hidden md:block" ref={userMenuRef}>
                   <button
                     onClick={() => setIsMenuOpen(!isMenuOpen)}
+                    aria-label={t('profile')}
+                    aria-expanded={isMenuOpen}
                     className="flex items-center gap-2 p-2 rounded-full hover:bg-muted transition-colors"
                   >
                     {profileAvatarUrl ? (
@@ -363,14 +396,16 @@ export default function Header() {
                         <Settings className="h-4 w-4" />
                         <span>{t('profile')}</span>
                       </Link>
-                      <Link
+                      {/* Not a Link: prefetching this route would mint a token. */}
+                      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+                      <a
                         href="/api/sso/irc-token"
                         onClick={() => setIsMenuOpen(false)}
                         className="flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-muted transition-colors"
                       >
                         <MessageCircle className="h-4 w-4" />
                         <span>Chat</span>
-                      </Link>
+                      </a>
                       <Link
                         href="/drafts"
                         onClick={() => setIsMenuOpen(false)}
@@ -402,6 +437,7 @@ export default function Header() {
               ) : (
                 <button
                   onClick={handleLogin}
+                  aria-label={t('login')}
                   className="flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-primary-foreground font-medium hover:opacity-90 transition-opacity"
                 >
                   <UserIcon className="h-4 w-4" />
@@ -448,14 +484,14 @@ export default function Header() {
                 <Hash className="h-5 w-5" />
                 <span className="font-medium">{t('groups')}</span>
               </Link>
-              <Link
+              <a
                 href={netRunUrl}
                 onClick={() => setIsMobileMenuOpen(false)}
                 className="flex items-center gap-3 px-4 py-3 rounded-lg hover:bg-muted transition-colors text-foreground"
               >
                 <Gamepad2 className="h-5 w-5" />
                 <span className="font-medium">{t('cardGame')}</span>
-              </Link>
+              </a>
               {user && (
                 <Link
                   href="/drafts"
@@ -552,14 +588,16 @@ export default function Header() {
                   <span className="font-medium">{t('profile')}</span>
                 </Link>
                 
-                <Link
+                {/* Not a Link: prefetching this route would mint a token. */}
+                {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+                <a
                   href="/api/sso/irc-token"
                   onClick={() => setIsMobileMenuOpen(false)}
                   className="flex items-center gap-3 px-4 py-3 rounded-lg hover:bg-muted transition-colors text-foreground"
                 >
                   <MessageCircle className="h-5 w-5" />
                   <span className="font-medium">Chat</span>
-                </Link>
+                </a>
                 
                 {isAdmin && (
                   <Link
@@ -602,11 +640,13 @@ export default function Header() {
               <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center flex-shrink-0">
                 <MessageCircle className="h-5 w-5 text-white" />
               </div>
-              <h2 className="text-lg font-semibold text-foreground">Inicia sesión para chatear</h2>
+              <h2 className="text-lg font-semibold text-foreground">{authForChat ? 'Inicia sesión para chatear' : 'Inicia sesión para continuar'}</h2>
             </div>
             <p className="text-sm text-muted-foreground mb-6">
-              Para acceder al chat de late.sh necesitas iniciar sesión. Después de iniciar
-              sesión, te llevaremos de vuelta automáticamente.
+              {authForChat
+                ? 'Para acceder al chat de late.sh necesitas iniciar sesión.'
+                : 'Para hacer esto necesitas una cuenta.'}{' '}
+              Después de iniciar sesión, te llevaremos de vuelta automáticamente.
             </p>
             <div className="flex gap-3">
               <button

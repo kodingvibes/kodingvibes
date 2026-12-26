@@ -1,13 +1,9 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getBotApiKeyFromRequest, getValidBotApiKey, touchBotApiKeyUsage } from '@/lib/bot/auth'
-import { buildPaginationMeta, parseBotPagination } from '@/lib/bot/query'
+import { buildPaginationMeta, fetchBotPage, limitBotRequests, parseBotPagination } from '@/lib/bot/query'
+import { readBotBody, readBotUuid } from '@/lib/bot/validation'
 import { logger } from '@/lib/security/logger'
-
-interface Body {
-  groupId?: string
-  role?: 'member' | 'moderator'
-}
 
 export async function GET(request: Request) {
   const apiKey = getBotApiKeyFromRequest(request)
@@ -34,36 +30,44 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: parsedPagination.error || 'Paginación inválida' }, { status: 400 })
   }
 
+  const limited = limitBotRequests(key.id, 'group-roles:get', 60)
+  if (limited) return limited
+
   const { page, perPage, from, to } = parsedPagination.pagination
 
   const supabase = createAdminClient()
-  const { data, error, count } = await supabase
-    .from('user_api_key_group_roles')
-    .select('id, group_id, role, created_at, updated_at', { count: 'exact' })
-    .eq('api_key_id', key.id)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .range(from, to)
+  const { rows, total, failed } = await fetchBotPage(
+    (start, end) =>
+      supabase
+        .from('user_api_key_group_roles')
+        .select('id, group_id, role, created_at, updated_at', { count: 'exact' })
+        .eq('api_key_id', key.id)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(start, end),
+    from,
+    to
+  )
 
-  if (error) {
+  if (failed) {
     return NextResponse.json({ error: 'No se pudieron cargar los roles del bot' }, { status: 500 })
   }
 
   await touchBotApiKeyUsage(key.id)
   return NextResponse.json({
-    roles: data ?? [],
-    pagination: buildPaginationMeta(page, perPage, count ?? 0),
+    roles: rows,
+    pagination: buildPaginationMeta(page, perPage, total),
   })
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as Body
+  const body = await readBotBody(request)
   const apiKey = getBotApiKeyFromRequest(request)
-  const groupId = (body.groupId || '').trim()
+  const groupId = readBotUuid(body.groupId)
   const role = body.role === 'moderator' ? 'moderator' : 'member'
 
   if (!apiKey || !groupId) {
-    return NextResponse.json({ error: 'API key in headers and groupId are required' }, { status: 400 })
+    return NextResponse.json({ error: 'API key in headers and groupId (UUID) are required' }, { status: 400 })
   }
 
   let key
@@ -77,6 +81,9 @@ export async function POST(request: Request) {
   if (!key) {
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
+
+  const limited = limitBotRequests(key.id, 'group-roles:write', 10)
+  if (limited) return limited
 
   const supabase = createAdminClient()
 

@@ -1,10 +1,14 @@
-import { ImageResponse } from '@vercel/og';
+import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
 
 export const runtime = 'nodejs';
 
 const OG_WIDTH = 1200;
 const OG_HEIGHT = 630;
+
+const UUID_REGEX = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 5000;
 
 /**
  * Sanitiza texto para evitar que caracteres Unicode problemáticos causen errores
@@ -51,6 +55,75 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+/** posts.image_url lo escriben usuarios y bots: solo se descarga de hosts conocidos. */
+function isAllowedImageUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+    if (url.hostname === 'img.youtube.com' || url.hostname === 'i.ytimg.com') return true;
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    return Boolean(supabaseUrl) &&
+      url.origin === new URL(supabaseUrl!).origin &&
+      url.pathname.startsWith('/storage/v1/object/public/');
+  } catch {
+    return false;
+  }
+}
+
+async function readLimited(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (!response.body) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
+/** Descarga la imagen del post como data URL. Devuelve null si no se puede usar. */
+async function loadImageData(imageUrl: string): Promise<string | null> {
+  if (!isAllowedImageUrl(imageUrl)) return null;
+
+  try {
+    const response = await fetch(imageUrl, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+
+    const contentType = (response.headers.get('content-type') || '').split(';')[0].trim();
+    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(contentType)) return null;
+
+    const buffer = await readLimited(response, IMAGE_MAX_BYTES);
+    if (!buffer) return null;
+
+    try {
+      // Satori no sabe leer WebP, así que se convierte todo a JPEG.
+      const { default: sharp } = await import('sharp');
+      const jpeg = await sharp(buffer, { limitInputPixels: 50_000_000 })
+        .rotate()
+        .resize(OG_WIDTH, OG_HEIGHT, { fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#0a0a0e' })
+        .jpeg()
+        .toBuffer();
+      return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+    } catch (error) {
+      console.error('Error converting OG image:', error);
+      if (contentType === 'image/webp') return null;
+      return `data:${contentType};base64,${buffer.toString('base64')}`;
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function createPngResponse(image: JSX.Element) {
   const rendered = new ImageResponse(image, {
     width: OG_WIDTH,
@@ -72,15 +145,16 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
 
-    // Get post ID and title from query params
+    // Todo sale del post: aceptar título o imagen por parámetro permitiría
+    // generar tarjetas ajenas con nuestra marca y descargar URLs arbitrarias.
     const postId = searchParams.get('id');
-    let title = sanitizeText(searchParams.get('title') || 'KodingVibes');
-    let imageUrl = searchParams.get('image') || null;
+    let title = 'KodingVibes';
+    let imageUrl: string | null = null;
     let groupName: string | null = null;
     let groupColor: string | null = null;
 
     // If we have a post ID, try to fetch the post data from Supabase
-    if (postId) {
+    if (postId && UUID_REGEX.test(postId)) {
       try {
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
         const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -91,20 +165,22 @@ export async function GET(request: NextRequest) {
             'Authorization': `Bearer ${supabaseKey}`,
           };
 
-          const response = await fetch(`${supabaseUrl}/rest/v1/posts?id=eq.${postId}&select=title,image_url,group_id&is_deleted=eq.false`, { headers });
+          const response = await fetch(`${supabaseUrl}/rest/v1/posts?id=eq.${postId}&select=title,image_url,group_id&is_deleted=eq.false&status=eq.published`, {
+            headers,
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          });
 
           if (response.ok) {
             const data = await response.json();
             if (data && data.length > 0) {
-              if (data[0].title && title === 'KodingVibes') {
-                title = sanitizeText(data[0].title);
-              }
-              if (data[0].image_url && !imageUrl) {
-                imageUrl = data[0].image_url;
-              }
+              title = sanitizeText(data[0].title || '') || title;
+              imageUrl = data[0].image_url;
               // Fetch group name and color if the post belongs to a group
               if (data[0].group_id) {
-                const groupResponse = await fetch(`${supabaseUrl}/rest/v1/groups?id=eq.${data[0].group_id}&select=name,color`, { headers });
+                const groupResponse = await fetch(`${supabaseUrl}/rest/v1/groups?id=eq.${data[0].group_id}&select=name,color`, {
+                  headers,
+                  signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+                });
                 if (groupResponse.ok) {
                   const groupData = await groupResponse.json();
                   if (groupData && groupData.length > 0) {
@@ -125,32 +201,13 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Fetch image and convert to base64 data URL for reliable Satori rendering
-    let imageData: string | null = null;
-    if (imageUrl) {
-      try {
-        const imgResponse = await fetch(imageUrl);
-        if (imgResponse.ok) {
-          const contentType = (imgResponse.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-          const supported = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-          if (supported.includes(contentType)) {
-            const buffer = await imgResponse.arrayBuffer();
-            if (buffer.byteLength <= 4 * 1024 * 1024) {
-              const base64 = btoa(String.fromCharCode(...new Uint8Array(buffer)));
-              imageData = `data:${contentType};base64,${base64}`;
-            }
-          }
-        }
-      } catch {
-        // Image fetch failed – render without image
-      }
-    }
+    const postImage = imageUrl ? await loadImageData(imageUrl) : null;
 
     // Validate groupColor is usable before passing to the renderer
     const safeGroupColor = (groupColor && /^#[0-9a-fA-F]{6}$/.test(groupColor)) ? groupColor : null;
 
     // Generate the image
-    const ogImage = (
+    const renderCard = (imageData: string | null) => (
       <div
         style={{
           height: '100%',
@@ -641,11 +698,18 @@ export async function GET(request: NextRequest) {
       </div>
     );
 
-    return createPngResponse(ogImage);
+    if (postImage) {
+      try {
+        return await createPngResponse(renderCard(postImage));
+      } catch (e) {
+        console.error('Error rendering OG image with post image:', e);
+      }
+    }
+    return await createPngResponse(renderCard(null));
   } catch (e) {
     console.error('Error generating OG image:', e);
     try {
-      return createPngResponse(
+      return await createPngResponse(
         <div style={{ width: 1200, height: 630, backgroundColor: '#0a0a0e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <span style={{ color: '#ffffff', fontSize: '48px', fontWeight: 'bold', fontFamily: 'sans-serif' }}>KodingVibes</span>
         </div>,

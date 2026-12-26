@@ -1,15 +1,19 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useState, useEffect } from 'react'
 import { ArrowLeft, Hash, Globe, Lock, Loader2, Info } from 'lucide-react'
-import Link from 'next/link'
 import { validateString } from '@/lib/security/validation'
-import type { Tables } from '@/types/database'
+import { refreshPublicList } from '@/lib/revalidate'
 import type { User } from '@supabase/supabase-js'
 
-type GroupRequest = Tables<'group_creation_requests'>
+// Mismo formato que valida create_group() en la base de datos.
+const SLUG_REGEX = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+// Errores que create_group() lanza con un mensaje pensado para el usuario:
+// sin permisos, dato inválido, slug repetido y límite diario.
+const USER_FACING_ERROR_CODES = ['42501', '22023', '23505', '54000']
 
 export default function CreateGroupPage() {
   const router = useRouter()
@@ -19,31 +23,17 @@ export default function CreateGroupPage() {
   const [isPublic, setIsPublic] = useState(true)
   const [loading, setLoading] = useState(false)
   const [user, setUser] = useState<User | null>(null)
-  const [existingRequest, setExistingRequest] = useState<GroupRequest | null>(null)
   const supabase = createClient()
 
   useEffect(() => {
     const checkAuth = async () => {
       const { data: { user: currentUser } } = await supabase.auth.getUser()
       if (!currentUser) {
-        alert('Debes iniciar sesión para solicitar un canal')
+        alert('Debes iniciar sesión para crear un canal')
         router.push('/')
         return
       }
       setUser(currentUser)
-
-      // Check for existing pending request
-      const { data: requests } = await supabase
-        .from('group_creation_requests')
-        .select('*')
-        .eq('requested_by', currentUser.id)
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false })
-        .limit(1)
-
-      if (requests && requests.length > 0) {
-        setExistingRequest(requests[0])
-      }
     }
 
     checkAuth()
@@ -52,10 +42,12 @@ export default function CreateGroupPage() {
   // Auto-generate slug from name
   useEffect(() => {
     const generatedSlug = name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
       .substring(0, 50)
+      .replace(/^-+|-+$/g, '')
     setSlug(generatedSlug)
   }, [name])
 
@@ -70,8 +62,7 @@ export default function CreateGroupPage() {
     // Validation
     const nameValidation = validateString(name, {
       minLength: 3,
-      maxLength: 50,
-      allowHTML: false
+      maxLength: 50
     })
 
     if (!nameValidation.valid) {
@@ -79,15 +70,14 @@ export default function CreateGroupPage() {
       return
     }
 
-    if (slug.length < 3 || slug.length > 50) {
-      alert('El slug debe tener entre 3 y 50 caracteres')
+    if (slug.length < 3 || slug.length > 50 || !SLUG_REGEX.test(slug)) {
+      alert('El slug debe tener entre 3 y 50 caracteres, sin guiones al principio, al final ni repetidos')
       return
     }
 
     const descValidation = validateString(description, {
       minLength: 10,
-      maxLength: 500,
-      allowHTML: false
+      maxLength: 500
     })
 
     if (!descValidation.valid) {
@@ -98,80 +88,30 @@ export default function CreateGroupPage() {
     setLoading(true)
 
     try {
-      const { error } = await supabase
-        .from('group_creation_requests')
-        .insert({
-          requested_by: user.id,
-          name: nameValidation.sanitized || name.trim(),
-          slug: slug,
-          description: descValidation.sanitized || description.trim(),
-          is_public: isPublic,
-          status: 'pending'
-        })
+      const { data: createdSlug, error } = await supabase.rpc('create_group', {
+        p_name: name.trim(),
+        p_slug: slug,
+        p_description: description.trim(),
+        p_is_public: isPublic,
+      })
 
       if (error) {
-        if (error.message.includes('duplicate key')) {
-          alert('Ya existe un canal o solicitud con ese nombre/slug')
-        } else {
-          throw error
+        if (USER_FACING_ERROR_CODES.includes(error.code)) {
+          alert(error.message)
+          return
         }
-        return
+        throw error
       }
 
-      alert('¡Solicitud enviada! Un administrador la revisará pronto.')
-      router.push('/channels')
+      window.dispatchEvent(new Event('kv:channels-changed'))
+      await refreshPublicList('groups')
+      router.push(`/channel/${createdSlug}`)
     } catch (error) {
-      console.error('Error creating request:', error)
-      alert('Error al enviar la solicitud')
+      console.error('Error creating channel:', error)
+      alert('Error al crear el canal')
     } finally {
       setLoading(false)
     }
-  }
-
-  if (existingRequest) {
-    return (
-      <main className="min-h-screen bg-background">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <Link 
-            href="/channels" 
-            className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground mb-6"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Volver a canales
-          </Link>
-
-          <div className="bg-card border border-border rounded-xl p-8 text-center">
-            <div className="w-16 h-16 bg-yellow-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Loader2 className="h-8 w-8 text-yellow-600 animate-spin" />
-            </div>
-            <h1 className="text-2xl font-bold text-foreground mb-2">
-              Solicitud en revisión
-            </h1>
-            <p className="text-muted-foreground mb-6">
-              Ya tienes una solicitud pendiente para el canal &quot;{existingRequest.name}&quot;.
-              Un administrador la revisará pronto.
-            </p>
-            <div className="bg-muted rounded-lg p-4 text-left mb-6">
-              <p className="text-sm text-muted-foreground mb-1">Detalles de tu solicitud:</p>
-              <p className="font-medium text-foreground">Nombre: {existingRequest.name}</p>
-              <p className="font-medium text-foreground">Slug: /{existingRequest.slug}</p>
-              <p className="text-sm text-muted-foreground mt-2">
-                Tipo: {existingRequest.is_public ? 'Público' : 'Privado'}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                Enviada: {new Date(existingRequest.created_at).toLocaleDateString('es-ES')}
-              </p>
-            </div>
-            <Link
-              href="/channels"
-              className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-6 py-3 rounded-full font-semibold hover:opacity-90 transition-opacity"
-            >
-              Ver todos los canales
-            </Link>
-          </div>
-        </div>
-      </main>
-    )
   }
 
   return (
@@ -190,7 +130,7 @@ export default function CreateGroupPage() {
             <Hash className="h-6 w-6 text-primary" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Solicitar nuevo canal</h1>
+            <h1 className="text-2xl font-bold text-foreground">Crear canal</h1>
             <p className="text-muted-foreground">Crea un espacio para tu comunidad</p>
           </div>
         </div>
@@ -199,8 +139,8 @@ export default function CreateGroupPage() {
           <div className="flex items-start gap-3 text-sm text-muted-foreground mb-6">
             <Info className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
             <p>
-              Las solicitudes son revisadas por administradores antes de ser aprobadas. 
-              Esto nos ayuda a mantener la calidad de la comunidad y evitar canales duplicados.
+              Tu canal estará disponible al instante y serás su administrador.
+              Antes de crearlo, revisa que no exista ya uno sobre el mismo tema.
             </p>
           </div>
         </div>
@@ -309,7 +249,7 @@ export default function CreateGroupPage() {
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Solo miembros pueden ver contenido
+                  Solo entran las personas que agregues
                 </p>
               </button>
             </div>
@@ -328,7 +268,7 @@ export default function CreateGroupPage() {
               className="px-6 py-2.5 bg-primary text-primary-foreground rounded-full font-medium hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center gap-2"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {loading ? 'Enviando...' : 'Enviar solicitud'}
+              {loading ? 'Creando...' : 'Crear canal'}
             </button>
           </div>
         </form>

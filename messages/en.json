@@ -59,7 +59,7 @@
     "settings": "Settings",
     "members": "{count} members"
   },
-  "channel": {
+  "group": {
     "posts": "Posts",
     "about": "About",
     "rules": "Rules",

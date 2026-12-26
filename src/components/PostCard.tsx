@@ -1,14 +1,13 @@
 'use client'
 
+import { memo, useState } from 'react'
 import Image from 'next/image'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { Link, useRouter } from '@/i18n/navigation'
 import VoteButtons from './VoteButtons'
 import PostActions from './PostActions'
 import MarkdownContent from './MarkdownContent'
 import { MessageSquare, Clock, Bot } from 'lucide-react'
 import { getPublicProfileHref } from '@/lib/profile'
-import { useLocale } from 'next-intl'
 
 interface Post {
   id: string
@@ -26,7 +25,6 @@ interface Post {
   users: {
     name: string | null
     username: string | null
-    email: string
     avatar_url?: string | null
   } | null
   comments_count?: number
@@ -39,6 +37,10 @@ interface PostCardProps {
   isAdmin?: boolean
   tagStylesByKey?: Record<string, { name: string; color: string }>
   priority?: boolean
+  /** The viewer's vote, when the parent loads it for the whole list. */
+  initialUserVote?: number | null
+  /** false while the parent is still loading `initialUserVote`. */
+  votesReady?: boolean
 }
 
 const normalizeTagValue = (value: string) => value.toLowerCase().trim().replace(/\s+/g, '-')
@@ -60,41 +62,46 @@ const formatDate = (dateString: string) => {
   return 'hace unos minutos'
 }
 
-export default function PostCard({
+function PostCard({
   post,
   onDelete,
   currentUserId = null,
   isAdmin = false,
   tagStylesByKey,
   priority = false,
+  initialUserVote,
+  votesReady,
 }: PostCardProps) {
   const router = useRouter()
-  const locale = useLocale()
+  const [deleted, setDeleted] = useState(false)
 
   const displayAuthor =
     post.is_bot_post && post.bot_name?.trim()
       ? post.bot_name.trim()
-      : `@${post.users?.username || post.users?.name || post.users?.email?.split('@')[0] || 'anónimo'}`
+      : `@${post.users?.username || post.users?.name || 'anónimo'}`
 
   const displayAvatarInitial =
     (post.is_bot_post && post.bot_name?.trim()
       ? post.bot_name.trim()
-      : post.users?.username || post.users?.name || post.users?.email || 'A')
+      : post.users?.username || post.users?.name || 'A')
       .charAt(0)
       .toUpperCase()
 
   const displayAvatarUrl = post.users?.avatar_url || null
   const profileHref = getPublicProfileHref(post.users?.username, post.user_id)
-  // Locale-prefixed so a no-JS client never has to rely on a middleware
-  // redirect to reach the post.
-  const postHref = `/${locale}/post/${post.id}`
+  const postHref = `/post/${post.id}`
 
-  if (post.is_deleted) {
+  if (post.is_deleted || deleted) {
     return (
       <article className="bg-muted/50 border border-border rounded-xl p-4 text-center text-muted-foreground">
         <p>Este post ha sido eliminado</p>
       </article>
     )
+  }
+
+  const handleDeleted = () => {
+    setDeleted(true)
+    onDelete?.()
   }
 
   const handleCardClick = (e: React.MouseEvent) => {
@@ -130,9 +137,15 @@ export default function PostCard({
       {/* Background image with blur effect */}
       {hasImage && (
         <>
-          <div
-            className="absolute inset-0 bg-cover bg-center transition-transform duration-500 group-hover:scale-105"
-            style={{ backgroundImage: `url(${post.image_url})` }}
+          {/* An <Image> and not a CSS background: those are never lazy-loaded. */}
+          <Image
+            src={post.image_url!}
+            alt=""
+            aria-hidden
+            fill
+            sizes="100vw"
+            priority={priority}
+            className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
           <div className="absolute inset-0 backdrop-blur-md bg-gradient-to-br from-black/70 via-black/60 to-black/80" />
         </>
@@ -142,7 +155,12 @@ export default function PostCard({
       <div className={`relative flex ${hasImage ? 'text-white' : 'bg-card text-foreground'}`}>
         {/* Vote section */}
         <div className={`p-3 flex items-center ${hasImage ? 'bg-black/20' : 'bg-muted/50'}`} data-no-navigate>
-          <VoteButtons postId={post.id} initialVotes={post.vote_count} />
+          <VoteButtons
+            postId={post.id}
+            initialVotes={post.vote_count}
+            initialUserVote={initialUserVote}
+            ready={votesReady}
+          />
         </div>
 
         {/* Content section */}
@@ -151,6 +169,7 @@ export default function PostCard({
             <div className={`flex items-center gap-2 text-xs ${hasImage ? 'text-white/80' : 'text-muted-foreground'}`}>
               <Link
                 href={profileHref}
+                prefetch={false}
                 data-no-navigate
                 className={`inline-flex items-center gap-2 rounded-md transition-opacity hover:opacity-90 ${
                   hasImage ? 'text-white' : 'text-foreground/80'
@@ -202,9 +221,7 @@ export default function PostCard({
                 createdAt={post.created_at}
                 isDeleted={post.is_deleted}
                 isAdmin={isAdmin}
-                onDelete={onDelete || (() => {})}
-                title={post.title}
-                imageUrl={post.image_url}
+                onDelete={handleDeleted}
               />
             </div>
           </div>
@@ -241,7 +258,7 @@ export default function PostCard({
               ? 'text-white group-hover:text-white/90' 
               : 'text-foreground group-hover:text-primary'
           }`}>
-            <Link href={postHref} data-no-navigate className="hover:underline">
+            <Link href={postHref} prefetch={false} data-no-navigate className="hover:underline">
               {post.title}
             </Link>
           </h2>
@@ -270,6 +287,7 @@ export default function PostCard({
               {contentText.length > PREVIEW_MAX && (
                 <Link
                   href={postHref}
+                  prefetch={false}
                   data-no-navigate
                   className="text-primary hover:underline font-medium"
                   onClick={(e) => e.stopPropagation()}
@@ -283,6 +301,7 @@ export default function PostCard({
           <div className={`flex items-center gap-4 text-sm ${hasImage ? 'text-white/70' : 'text-muted-foreground'}`}>
             <Link
               href={postHref}
+              prefetch={false}
               data-no-navigate
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors ${
                 hasImage 
@@ -299,3 +318,5 @@ export default function PostCard({
     </article>
   )
 }
+
+export default memo(PostCard)

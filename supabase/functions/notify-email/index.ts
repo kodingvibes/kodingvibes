@@ -5,7 +5,13 @@
 // via Brevo (ex-Sendinblue) when the notification target user has
 // email_notifications = true.
 //
+// The DB trigger identifies itself with the x-webhook-secret header. The value
+// lives in Vault (notify_webhook_secret) and in this function's secrets
+// (NOTIFY_WEBHOOK_SECRET). Deploy with verify_jwt = false (supabase/config.toml):
+// the trigger has no JWT to send.
+//
 // Required secrets:
+//   NOTIFY_WEBHOOK_SECRET
 //   BREVO_API_KEY
 //   BREVO_FROM_EMAIL   (e.g. "noreply@madtrackers.com")
 //   BREVO_FROM_NAME    (default: "KodingVibes")
@@ -17,9 +23,26 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function json(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+// Compares digests so the time taken does not depend on the matching prefix.
+async function secretMatches(received: string, expected: string): Promise<boolean> {
+  const encoder = new TextEncoder()
+  const [a, b] = await Promise.all(
+    [received, expected].map((v) => crypto.subtle.digest('SHA-256', encoder.encode(v))),
+  )
+  const x = new Uint8Array(a)
+  const y = new Uint8Array(b)
+  let diff = 0
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i]
+  return diff === 0
 }
 
 interface NotificationRecord {
@@ -71,7 +94,7 @@ function buildEmailBody(n: NotificationRecord, postUrl: string): { subject: stri
       <blockquote style="margin: 0 0 20px; padding: 12px 16px; background: #f3f4f6; border-left: 3px solid #6366f1; color: #1f2937; font-size: 14px; line-height: 1.5;">
         ${escapeHtml(n.message)}
       </blockquote>
-      <a href="${postUrl}" style="display: inline-block; background: #6366f1; color: white; padding: 10px 20px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 14px;">
+      <a href="${escapeHtml(postUrl)}" style="display: inline-block; background: #6366f1; color: white; padding: 10px 20px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 14px;">
         Ver conversación
       </a>
       <p style="margin: 24px 0 0; color: #9ca3af; font-size: 12px;">
@@ -118,19 +141,14 @@ async function sendViaBrevo(apiKey: string, to: string, body: { subject: string;
 }
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
-  }
-
   try {
-    // Diagnostic: get egress IP to authorize in Brevo
-    try {
-      const ipResp = await fetch('https://api.ipify.org?format=json')
-      const ipData = await ipResp.json()
-      console.log('diagnostic egress IP:', JSON.stringify(ipData))
-    } catch (_ipErr) {
-      console.error('diagnostic IP fetch failed:', _ipErr.message)
+    const webhookSecret = Deno.env.get('NOTIFY_WEBHOOK_SECRET')
+    if (!webhookSecret) throw new Error('Missing NOTIFY_WEBHOOK_SECRET')
+
+    if (!(await secretMatches(req.headers.get('x-webhook-secret') ?? '', webhookSecret))) {
+      return json({ error: 'Unauthorized' }, 401)
     }
+
     const brevoApiKey = Deno.env.get('BREVO_API_KEY')
     const supabaseUrl = Deno.env.get('SUPABASE_URL')
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -141,16 +159,15 @@ serve(async (req) => {
     const payload: WebhookPayload = await req.json()
 
     if (payload.type !== 'INSERT' || payload.table !== 'notifications') {
-      return new Response(JSON.stringify({ skipped: true }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+      return json({ skipped: true })
     }
 
     const n = payload.record
-    if (n.type !== 'comment' && n.type !== 'reply') {
-      return new Response(JSON.stringify({ skipped: true, reason: 'type not email-worthy' }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+    if (n?.type !== 'comment' && n?.type !== 'reply') {
+      return json({ skipped: true, reason: 'type not email-worthy' })
+    }
+    if (!UUID_REGEX.test(n.user_id) || (n.post_id && !UUID_REGEX.test(n.post_id))) {
+      return json({ error: 'Invalid record' }, 400)
     }
 
     // Look up the recipient's email + opt-in flag
@@ -161,29 +178,16 @@ serve(async (req) => {
     if (!lookup.ok) throw new Error(`User lookup ${lookup.status}`)
     const rows: Recipient[] = await lookup.json()
     const recipient = rows[0]
-    if (!recipient?.email) {
-      return new Response(JSON.stringify({ skipped: true, reason: 'no email' }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-    if (!recipient.email_notifications) {
-      return new Response(JSON.stringify({ skipped: true, reason: 'opted out' }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
+    if (!recipient?.email) return json({ skipped: true, reason: 'no email' })
+    if (!recipient.email_notifications) return json({ skipped: true, reason: 'opted out' })
 
     const siteUrl = Deno.env.get('SITE_URL') || 'https://www.kodingvibes.com'
     const postUrl = n.post_id ? `${siteUrl}/post/${n.post_id}` : siteUrl
-    const body = buildEmailBody(n, postUrl)
-    await sendViaBrevo(brevoApiKey, recipient.email, body)
+    await sendViaBrevo(brevoApiKey, recipient.email, buildEmailBody(n, postUrl))
 
-    return new Response(JSON.stringify({ success: true, to: recipient.email }), {
-      status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+    return json({ success: true })
   } catch (error) {
     console.error('notify-email error:', error)
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+    return json({ error: 'Internal error' }, 500)
   }
 })

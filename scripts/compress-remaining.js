@@ -4,7 +4,7 @@
  * 1) Re-compresses the two big PNGs left over from compress-existing-images.js
  *    that stayed over 1MB because they have alpha (the previous script kept
  *    them as PNG). This pass forces a WebP conversion with alpha + reduces
- *    dimensions to 1280px max.
+ *    dimensions to 1280px max. The original PNGs are kept in the bucket.
  *
  * 2) Downloads every users.avatar_url that points at googleusercontent.com
  *    (Google OAuth avatars), recompresses to WebP @ 512px, uploads to the
@@ -53,29 +53,39 @@ async function reProcessBigPngs() {
     }
     const buf = Buffer.from(await dl.arrayBuffer())
     const before = buf.length
-    const newBuf = await sharp(buf)
-      .resize(1280, null, { withoutEnlargement: true, fit: 'inside' })
-      .webp({ quality: 75, effort: 4 })
-      .toBuffer()
+    let newBuf
+    try {
+      newBuf = await sharp(buf)
+        .resize(1280, null, { withoutEnlargement: true, fit: 'inside' })
+        .webp({ quality: 75, effort: 4 })
+        .toBuffer()
+    } catch (e) {
+      console.log(`  ${path}: FAIL (${e.message})`)
+      continue
+    }
+    if (newBuf.length >= before) {
+      console.log(`  ${path}: skip (sin ahorro)`)
+      continue
+    }
     const newName = path.replace(/\.png$/, '.webp')
     const { error: upErr } = await supabase.storage
       .from(BUCKET)
-      .upload(newName, newBuf, { contentType: 'image/webp', upsert: true })
-    if (upErr) {
+      .upload(newName, newBuf, { contentType: 'image/webp', upsert: false })
+    // Already uploaded by an earlier run: still make sure the DB points at it
+    if (upErr && !/already exists/i.test(upErr.message)) {
       console.log(`  ${path}: upload error ${upErr.message}`)
       continue
     }
-    if (newName !== path) {
-      await supabase.storage.from(BUCKET).remove([path])
-    }
     // Update DB rows referencing the old .png url, if any
-    const { data: rows } = await supabase
+    const { data: rows, error: rowsErr } = await supabase
       .from('posts')
       .select('id, image_url')
       .like('image_url', `%${path.split('/').pop()}`)
+    if (rowsErr) console.log(`  ${path}: db error ${rowsErr.message}`)
     for (const r of rows || []) {
       const newUrl = r.image_url.replace(/\.png$/, '.webp')
-      await supabase.from('posts').update({ image_url: newUrl }).eq('id', r.id)
+      const { error: updErr } = await supabase.from('posts').update({ image_url: newUrl }).eq('id', r.id)
+      if (updErr) console.log(`  ${path}: post ${r.id}: db error ${updErr.message}`)
     }
     console.log(`  ${path}: ${formatBytes(before)} -> ${formatBytes(newBuf.length)} (-${Math.round((1 - newBuf.length / before) * 100)}%) [-> ${newName}]`)
   }

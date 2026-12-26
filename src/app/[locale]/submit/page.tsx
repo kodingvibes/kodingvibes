@@ -1,13 +1,14 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { refreshPublicList } from '@/lib/revalidate'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { ImageIcon, X, Sparkles, Eye, Code, Youtube, Link as LinkIcon, HelpCircle } from 'lucide-react'
 import Image from 'next/image'
-import Link from 'next/link'
 import MarkdownContent from '@/components/MarkdownContent'
-import { validateString, validateFile, checkUserRateLimit, sanitizeMarkdown } from '@/lib/security/validation'
+import { validateString, validateFile, checkUserRateLimit } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
 import { getYouTubeThumbnailUrl, normalizeYouTubeUrl } from '@/lib/youtube'
 import TagInput from '@/components/TagInput'
@@ -54,8 +55,12 @@ export default function SubmitPage() {
   const supabase = createClient()
 
   useEffect(() => {
+    if (!paramsReady) return
+
+    let cancelled = false
     const fetchGroups = async () => {
       const { data: { user } } = await supabase.auth.getUser()
+      if (cancelled) return
 
       if (!user) {
         setLoadingGroups(false)
@@ -66,6 +71,7 @@ export default function SubmitPage() {
         .from('group_members')
         .select('groups(*)')
         .eq('user_id', user.id)
+      if (cancelled) return
 
       const memberGroups = (memberships || [])
         .map((membership) => membership.groups)
@@ -90,9 +96,15 @@ export default function SubmitPage() {
     }
 
     fetchGroups()
+    return () => {
+      cancelled = true
+    }
   }, [preselectedGroupId, paramsReady, supabase])
 
   useEffect(() => {
+    if (loadingGroups) return
+
+    let cancelled = false
     const fetchGroupData = async () => {
       if (!selectedGroupId) {
         setGroupTags([])
@@ -102,6 +114,7 @@ export default function SubmitPage() {
       }
 
       const { data: { user } } = await supabase.auth.getUser()
+      if (cancelled) return
 
       if (!user) {
         setGroupTags([])
@@ -110,27 +123,39 @@ export default function SubmitPage() {
         return
       }
 
-      const { data: tagsData } = await supabase
-        .from('group_tags')
-        .select('*')
-        .eq('group_id', selectedGroupId)
-        .order('created_at', { ascending: true })
+      const [{ data: tagsData }, { data: membership }, { data: userData }] = await Promise.all([
+        supabase
+          .from('group_tags')
+          .select('*')
+          .eq('group_id', selectedGroupId)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('group_members')
+          .select('role')
+          .eq('group_id', selectedGroupId)
+          .eq('user_id', user.id)
+          .maybeSingle(),
+        supabase
+          .from('users')
+          .select('is_admin')
+          .eq('id', user.id)
+          .maybeSingle(),
+      ])
+      if (cancelled) return
 
-      if (tagsData) {
-        setGroupTags(tagsData)
-      }
-
-      const { data: membership } = await supabase
-        .from('group_members')
-        .select('role')
-        .eq('group_id', selectedGroupId)
-        .eq('user_id', user.id)
-        .single()
+      setGroupTags(tagsData || [])
 
       const selectedGroup = groups.find(g => g.id === selectedGroupId)
       if (!selectedGroup) {
         setCanPost(false)
         setPostPermissionError('Canal no encontrado')
+        return
+      }
+
+      // Mismas excepciones que can_create_post_in_group() en la base de datos
+      if (selectedGroup.created_by === user.id || userData?.is_admin) {
+        setCanPost(true)
+        setPostPermissionError(null)
         return
       }
 
@@ -169,7 +194,10 @@ export default function SubmitPage() {
     }
 
     fetchGroupData()
-  }, [selectedGroupId, supabase, groups])
+    return () => {
+      cancelled = true
+    }
+  }, [selectedGroupId, supabase, groups, loadingGroups])
 
   const handlePaste = useCallback(async (e: ClipboardEvent) => {
     const items = e.clipboardData?.items
@@ -311,8 +339,7 @@ export default function SubmitPage() {
 
     const titleValidation = validateString(title, {
       maxLength: 300,
-      minLength: 5,
-      allowHTML: false
+      minLength: 5
     })
 
     if (!titleValidation.valid) {
@@ -320,12 +347,11 @@ export default function SubmitPage() {
       return
     }
 
-    let sanitizedContent = null
+    let validatedContent: string | null = null
     if (content.trim()) {
       const contentValidation = validateString(content, {
         maxLength: 10000,
-        minLength: 0,
-        allowHTML: false
+        minLength: 0
       })
 
       if (!contentValidation.valid) {
@@ -333,7 +359,7 @@ export default function SubmitPage() {
         return
       }
 
-      sanitizedContent = sanitizeMarkdown(contentValidation.sanitized || content)
+      validatedContent = contentValidation.sanitized || content
     }
 
     setLoading(true)
@@ -366,7 +392,7 @@ export default function SubmitPage() {
 
       const basePayload: TablesInsert<'posts'> = {
         title: titleValidation.sanitized || title.trim(),
-        content: sanitizedContent,
+        content: validatedContent,
         image_url: imageUrl,
         tags: tags,
         user_id: user.id,
@@ -405,13 +431,14 @@ export default function SubmitPage() {
       if (postStatus === 'draft') {
         router.push(`/drafts`)
       } else {
-        const ogUrl = `https://www.kodingvibes.com/api/og?id=${post.id}${title ? `&title=${encodeURIComponent(title.substring(0, 80))}` : ''}${imageUrl ? `&image=${encodeURIComponent(imageUrl)}` : ''}&v=4`
+        await refreshPublicList('posts')
+        const ogUrl = `https://www.kodingvibes.com/api/og?id=${post.id}&v=5`
         fetch(ogUrl, { method: 'GET', mode: 'no-cors' }).catch(() => {})
         router.push(`/post/${post.id}`)
       }
     } catch (error) {
       console.error('Error creating post:', error)
-      alert('Error al crear el post')
+      alert(getDbErrorMessage(error, 'Error al crear el post'))
     } finally {
       setLoading(false)
     }
@@ -435,8 +462,11 @@ export default function SubmitPage() {
             <ChannelSelector
               groups={groups}
               selectedGroupId={selectedGroupId}
-              onSelect={setSelectedGroupId}
-              disabled={!canPost}
+              onSelect={(groupId) => {
+                if (groupId !== selectedGroupId) setTags([])
+                setSelectedGroupId(groupId)
+              }}
+              disabled={loading}
               error={postPermissionError}
             />
           )}
@@ -576,25 +606,26 @@ Puedes usar Markdown:
                       setImage(null)
                     }
                   }}
+                  aria-label="Quitar imagen"
                   className="absolute top-2 right-2 z-10 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors shadow-lg"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             ) : (
-              <label className="flex flex-col items-center justify-center w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all">
+              <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
                 <div className="flex flex-col items-center">
                   <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
                     <ImageIcon className="h-6 w-6 text-muted-foreground" />
                   </div>
                 <span className="text-sm text-muted-foreground">Haz click para subir una imagen</span>
-                <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP</span>
+                <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
                 </div>
                 <input
                   type="file"
                   accept="image/*"
                   onChange={handleImageChange}
-                  className="hidden"
+                  className="sr-only"
                 />
               </label>
             )}
@@ -631,6 +662,7 @@ Puedes usar Markdown:
                 <button
                   type="button"
                   onClick={removeYoutube}
+                  aria-label="Quitar video"
                   className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors text-sm"
                 >
                   <X className="h-4 w-4" />

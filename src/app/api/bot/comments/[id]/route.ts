@@ -2,16 +2,13 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getBotApiKeyFromRequest, getValidBotApiKey, touchBotApiKeyUsage } from '@/lib/bot/auth'
 import { canBotActOnComment } from '@/lib/bot/group-permissions'
+import { limitBotRequests } from '@/lib/bot/query'
+import { BOT_COMMENT_MAX, parseBotComment, readBotBody } from '@/lib/bot/validation'
 import { logger } from '@/lib/security/logger'
-
-interface Body {
-  content?: string
-  isDeleted?: boolean
-}
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params
-  const body = (await request.json().catch(() => ({}))) as Body
+  const body = await readBotBody(request)
   const apiKey = getBotApiKeyFromRequest(request)
 
   if (!apiKey) {
@@ -30,24 +27,36 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
 
+  const limited = limitBotRequests(key.id, 'comments:write', 20)
+  if (limited) return limited
+
   const allowed = await canBotActOnComment(key.id, key.user_id, id)
   if (!allowed) {
     return NextResponse.json({ error: 'Sin permisos para gestionar este comentario' }, { status: 403 })
   }
 
+  if (body.isDeleted === false) {
+    return NextResponse.json({ error: 'No se puede restaurar contenido eliminado' }, { status: 400 })
+  }
+
+  const content = parseBotComment(body.content)
+  if (body.content !== undefined && !content) {
+    return NextResponse.json({ error: `content debe tener entre 1 y ${BOT_COMMENT_MAX} caracteres` }, { status: 400 })
+  }
+
   const updatePayload: {
     content?: string
     is_deleted?: boolean
-    deleted_at?: string | null
+    deleted_at?: string
     updated_at: string
   } = {
     updated_at: new Date().toISOString(),
   }
 
-  if (typeof body.content === 'string') updatePayload.content = body.content.trim()
-  if (typeof body.isDeleted === 'boolean') {
-    updatePayload.is_deleted = body.isDeleted
-    updatePayload.deleted_at = body.isDeleted ? new Date().toISOString() : null
+  if (content) updatePayload.content = content
+  if (body.isDeleted === true) {
+    updatePayload.is_deleted = true
+    updatePayload.deleted_at = new Date().toISOString()
   }
 
   const supabase = createAdminClient()
@@ -55,6 +64,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     .from('comments')
     .update(updatePayload)
     .eq('id', id)
+    .eq('is_deleted', false)
     .select('*')
     .single()
 
@@ -85,6 +95,9 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!key) {
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
+
+  const limited = limitBotRequests(key.id, 'comments:write', 20)
+  if (limited) return limited
 
   const allowed = await canBotActOnComment(key.id, key.user_id, id)
   if (!allowed) {

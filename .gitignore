@@ -42,3 +42,6 @@ next-env.d.ts
 supabase/.temp/
 .env*
 !.env.local.example
+
+# rename map written by scripts/compress-existing-images.js
+rename-map.json

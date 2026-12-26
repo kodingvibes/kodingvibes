@@ -1,37 +1,20 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState, useCallback } from 'react'
 import { User, Save, ArrowLeft, AtSign, AlertCircle, Users, Settings, KeyRound, Copy, Bot, Power, Check, Trash2, Upload, X, Bell, BellOff } from 'lucide-react'
-import Link from 'next/link'
 import Image from 'next/image'
 import { LoadingSpinner } from '@/components/ui/Loading'
 import { validateFile } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
-import { getPublicProfileHref } from '@/lib/profile'
+import { escapeLikePattern, getPublicProfileHref } from '@/lib/profile'
 
 export const dynamic = 'force-dynamic'
 
-interface Profile {
-  id: string
-  email: string
-  name: string | null
-  username: string | null
-  avatar_url: string | null
-  banner_url: string | null
-  email_notifications: boolean
-}
-
-type ProfileUpsert = {
-  id: string
-  email: string
-  name: string | null
-  username: string | null
-  avatar_url: string | null
-  banner_url: string | null
-  email_notifications: boolean
-}
+// Columnas explícitas y no '*': el email no es legible desde el navegador.
+const PROFILE_COLUMNS = 'id, name, username, avatar_url, banner_url, email_notifications'
 
 interface Group {
   id: string
@@ -310,8 +293,8 @@ const BOT_ENDPOINT_DOCS: BotEndpointDoc[] = [
 ]
 
 export default function ProfilePage() {
-  const [, setProfile] = useState<Profile | null>(null)
   const [username, setUsername] = useState('')
+  const [savedUsername, setSavedUsername] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
@@ -343,52 +326,7 @@ export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState<'profile' | 'bots'>('profile')
   const router = useRouter()
   const supabase = createClient()
-  const publicProfileHref = getPublicProfileHref(username || null, userId)
-
-  const generateUsername = useCallback((email: string): string => {
-    const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '')
-    const random = Math.floor(Math.random() * 10000)
-    return `${base}${random}`.substring(0, 20)
-  }, [])
-
-  const createProfile = useCallback(async (id: string, email: string, initialAvatarUrl: string | null) => {
-    const newUsername = generateUsername(email)
-    const newName = email.split('@')[0]
-
-    const { data, error: insertError } = await supabase
-      .from('users')
-      .insert<ProfileUpsert>({
-        id,
-        email,
-        name: newName,
-        username: newUsername,
-        avatar_url: initialAvatarUrl,
-        banner_url: null,
-        email_notifications: true,
-      })
-      .select()
-      .single()
-
-    if (insertError) {
-      console.error('Error creating profile:', insertError)
-      setError('No se pudo crear el perfil automáticamente')
-    } else if (data) {
-      setProfile(data)
-      setUsername(data.username || '')
-      setName(data.name || '')
-      setAvatarUrl(data.avatar_url || null)
-      setAvatarPreview(data.avatar_url || null)
-      setNewAvatarFile(null)
-      setRemoveAvatar(false)
-      setBannerUrl(data.banner_url || null)
-      setBannerPreview(data.banner_url || null)
-      setNewBannerFile(null)
-      setRemoveBanner(false)
-      setEmailNotifications(data.email_notifications ?? true)
-      setSuccess(true)
-      setTimeout(() => setSuccess(false), 3000)
-    }
-  }, [supabase, generateUsername])
+  const publicProfileHref = getPublicProfileHref(savedUsername, userId)
 
   const uploadAvatar = useCallback(async (file: File): Promise<string | null> => {
     if (!userId) return null
@@ -482,29 +420,36 @@ export default function ProfilePage() {
 
         setUserId(user.id)
         setUserEmail(user.email || '')
-        const metadataAvatar =
-          typeof user.user_metadata?.avatar_url === 'string' && user.user_metadata.avatar_url.trim().length > 0
-            ? user.user_metadata.avatar_url.trim()
-            : null
 
-        // Intentar cargar el perfil
-        const { data, error: fetchError } = await supabase
-          .from('users')
-          .select('*')
-          .eq('id', user.id)
-          .maybeSingle()
+        const [
+          { data, error: fetchError },
+          { data: groupsData, error: groupsError },
+        ] = await Promise.all([
+          supabase
+            .from('users')
+            .select(PROFILE_COLUMNS)
+            .eq('id', user.id)
+            .maybeSingle(),
+          // Grupos creados por el usuario
+          supabase
+            .from('groups')
+            .select('*')
+            .eq('created_by', user.id)
+            .eq('is_active', true)
+            .order('created_at', { ascending: false }),
+          loadApiKeys(),
+        ])
 
         if (fetchError) {
           console.error('Error loading profile:', fetchError)
           setError('Error al cargar el perfil')
         } else if (data) {
           // Perfil existe
-          setProfile(data)
           setUsername(data.username || '')
+          setSavedUsername(data.username)
           setName(data.name || '')
-          const effectiveAvatar = data.avatar_url || metadataAvatar
-          setAvatarUrl(effectiveAvatar)
-          setAvatarPreview(effectiveAvatar)
+          setAvatarUrl(data.avatar_url)
+          setAvatarPreview(data.avatar_url)
           setNewAvatarFile(null)
           setRemoveAvatar(false)
           setBannerUrl(data.banner_url || null)
@@ -513,17 +458,9 @@ export default function ProfilePage() {
           setRemoveBanner(false)
           setEmailNotifications(data.email_notifications ?? true)
         } else {
-          // Perfil no existe, crearlo automáticamente
-          await createProfile(user.id, user.email || '', metadataAvatar)
+          // El perfil lo crea un trigger al registrarse; el navegador no puede.
+          setError('Tu perfil todavía no está disponible. Vuelve a iniciar sesión e inténtalo de nuevo.')
         }
-
-        // Cargar grupos creados por el usuario
-        const { data: groupsData, error: groupsError } = await supabase
-          .from('groups')
-          .select('*')
-          .eq('created_by', user.id)
-          .eq('is_active', true)
-          .order('created_at', { ascending: false })
 
         if (groupsError) {
           console.error('Error loading groups:', groupsError)
@@ -531,7 +468,6 @@ export default function ProfilePage() {
           setMyGroups(groupsData)
         }
 
-        await loadApiKeys()
       } catch (err) {
         console.error('Unexpected error:', err)
         setError('Error inesperado al cargar el perfil')
@@ -541,7 +477,7 @@ export default function ProfilePage() {
     }
 
     loadProfile()
-  }, [router, supabase, createProfile, loadApiKeys])
+  }, [router, supabase, loadApiKeys])
 
   const handleCreateApiKey = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -839,14 +775,21 @@ export default function ProfilePage() {
       return
     }
 
-    // Check if username is already taken (only if username is being changed)
-    if (username) {
-      const { data: existingUser, error: checkError } = await supabase
+    if (!username && savedUsername) {
+      setError('No puedes dejar el username vacío')
+      setSaving(false)
+      return
+    }
+
+    // Se guarda en minúsculas y se compara sin distinguir mayúsculas
+    let finalUsername: string | null = username.toLowerCase() || null
+    if (finalUsername) {
+      const { data: existingUsers, error: checkError } = await supabase
         .from('users')
         .select('id')
-        .eq('username', username)
+        .ilike('username', escapeLikePattern(finalUsername))
         .neq('id', userId) // Exclude current user
-        .maybeSingle()
+        .limit(1)
 
       if (checkError) {
         console.error('Error checking username:', checkError)
@@ -855,10 +798,15 @@ export default function ProfilePage() {
         return
       }
 
-      if (existingUser) {
-        setError(`El username "${username}" ya está en uso. Por favor elige otro.`)
-        setSaving(false)
-        return
+      if (existingUsers.length > 0) {
+        // Cuentas antiguas que ya diferían solo en mayúsculas: conservan su
+        // username para poder seguir editando el resto del perfil
+        if (savedUsername?.toLowerCase() !== finalUsername) {
+          setError(`El username "${finalUsername}" ya está en uso. Por favor elige otro.`)
+          setSaving(false)
+          return
+        }
+        finalUsername = savedUsername
       }
     }
 
@@ -888,7 +836,7 @@ export default function ProfilePage() {
     const { error: updateError } = await supabase
       .from('users')
       .update({
-        username: username || null,
+        username: finalUsername,
         name: name || null,
         avatar_url: finalAvatarUrl,
         banner_url: finalBannerUrl,
@@ -901,10 +849,12 @@ export default function ProfilePage() {
       if (updateError.code === '23505') {
         setError('Este username ya está en uso')
       } else {
-        setError('Error al guardar los cambios')
+        setError(getDbErrorMessage(updateError, 'Error al guardar los cambios'))
         console.error('Update error:', updateError)
       }
     } else {
+      setUsername(finalUsername || '')
+      setSavedUsername(finalUsername)
       setAvatarUrl(finalAvatarUrl)
       setAvatarPreview(finalAvatarUrl)
       setNewAvatarFile(null)
@@ -1118,14 +1068,14 @@ export default function ProfilePage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors cursor-pointer">
+                    <label className="relative inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-ring">
                       <Upload className="h-4 w-4" />
                       Subir imagen
                       <input
                         type="file"
                         accept="image/*"
                         onChange={handleAvatarChange}
-                        className="hidden"
+                        className="sr-only"
                       />
                     </label>
 
@@ -1142,7 +1092,7 @@ export default function ProfilePage() {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-2">
-                  Formatos: PNG, JPG, GIF o WebP. Tamaño máximo: 10MB (se reduce a WebP).
+                  Formatos: PNG, JPG, GIF o WebP. Tamaño máximo: 10MB (se reduce a WebP); los GIF, 5MB.
                 </p>
               </div>
 
@@ -1163,14 +1113,14 @@ export default function ProfilePage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors cursor-pointer">
+                    <label className="relative inline-flex items-center gap-2 px-3 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-ring">
                       <Upload className="h-4 w-4" />
                       {bannerPreview || bannerUrl ? 'Cambiar banner' : 'Subir banner'}
                       <input
                         type="file"
                         accept="image/*"
                         onChange={handleBannerChange}
-                        className="hidden"
+                        className="sr-only"
                       />
                     </label>
 
@@ -1187,7 +1137,7 @@ export default function ProfilePage() {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-2">
-                  Formatos: PNG, JPG, GIF o WebP. Tamaño máximo: 25MB (se reduce a WebP).
+                  Formatos: PNG, JPG, GIF o WebP. Tamaño máximo: 25MB (se reduce a WebP); los GIF, 5MB.
                 </p>
               </div>
 
@@ -1294,7 +1244,7 @@ export default function ProfilePage() {
               <p className="font-medium text-foreground mb-2">¿Cómo te verán otros usuarios?</p>
               <p>
                 Tu pseudónimo (username) se mostrará en tus posts y comentarios.
-                Si no tienes uno, se usará tu nombre o email.
+                Si no tienes uno, se usará tu nombre.
               </p>
             </div>
 

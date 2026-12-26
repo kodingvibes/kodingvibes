@@ -5,6 +5,7 @@ import {
   getFeedPosts,
   getGroupTags,
   getHeroPosts,
+  type FeedSort,
   type PostRow,
 } from '@/lib/public-data'
 
@@ -26,7 +27,16 @@ const normalizeTagValue = (value: string) => value.toLowerCase().trim().replace(
 
 type Props = {
   params: Promise<{ locale: string }>
-  searchParams: Promise<{ channel?: string; group?: string }>
+  searchParams: Promise<{ channel?: string; group?: string; sort?: string; page?: string }>
+}
+
+// Each page is a cache entry, so an arbitrary ?page= must not be able to create
+// an unlimited number of them.
+const MAX_PAGE = 500
+
+const parsePage = (value: string | undefined) => {
+  const page = Number.parseInt(value ?? '', 10)
+  return Number.isNaN(page) ? 1 : Math.min(Math.max(page, 1), MAX_PAGE)
 }
 
 function toHomePost(post: PostRow, commentsCount: number): HomePost {
@@ -52,10 +62,13 @@ function toHomePost(post: PostRow, commentsCount: number): HomePost {
 
 export default async function Home({ params, searchParams }: Props) {
   const { locale } = await params
-  const { channel, group } = await searchParams
+  const { channel, group, sort: sortParam, page: pageParam } = await searchParams
   setRequestLocale(locale)
 
   const channelFilter = channel || group || null
+
+  const sort: FeedSort = sortParam === 'popular' ? 'popular' : 'recent'
+  const page = parsePage(pageParam)
 
   const groups = await getActiveGroups()
 
@@ -63,12 +76,12 @@ export default async function Home({ params, searchParams }: Props) {
     ? groups.find((item) => item.slug === channelFilter) ?? null
     : null
 
-  const [postsData, heroData] = await Promise.all([
-    getFeedPosts(selectedGroup?.id ?? null),
+  const [feed, heroData] = await Promise.all([
+    getFeedPosts(selectedGroup?.id ?? null, sort, page),
     getHeroPosts(),
   ])
 
-  const posts = postsData.map((post) => toHomePost(post, post.comments?.[0]?.count ?? 0))
+  const posts = feed.posts.map((post) => toHomePost(post, post.comments?.[0]?.count ?? 0))
   const heroPosts = heroData.map((post) => toHomePost(post, 0))
 
   const groupIds = Array.from(
@@ -93,8 +106,9 @@ export default async function Home({ params, searchParams }: Props) {
       selectedGroup={selectedGroup}
       tagStylesByKey={tagStylesByKey}
       activeChannelSlug={selectedGroup?.slug ?? null}
-      homeHref={`/${locale}`}
-      postHrefBase={`/${locale}/post/`}
+      sort={sort}
+      page={page}
+      hasMore={feed.hasMore}
     />
   )
 }

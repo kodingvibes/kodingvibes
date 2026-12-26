@@ -8,6 +8,13 @@ function hashApiKey(apiKey: string): string {
   return createHash('sha256').update(apiKey).digest('hex')
 }
 
+const RESERVED_BOT_NAMES = new Set(['kodingvibes', 'admin', 'administrador', 'moderador', 'soporte', 'sistema'])
+
+/** Escapa los comodines de LIKE para que ilike compare el nombre literal. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&')
+}
+
 function buildApiKey(): { plain: string; prefix: string } {
   const token = randomBytes(32).toString('hex')
   const plain = `kvb_${token}`
@@ -120,26 +127,41 @@ export async function POST(request: Request) {
       )
     }
 
+    if (RESERVED_BOT_NAMES.has(botName.toLowerCase())) {
+      return NextResponse.json({ error: 'Ese nombre está reservado' }, { status: 409 })
+    }
+
     const { data: existingUser, error: userError } = await supabase
       .from('users')
       .select('id')
-      .ilike('username', botName)
-      .single()
+      .ilike('username', escapeLike(botName))
+      .limit(1)
+      .maybeSingle()
 
-    if (!userError && existingUser) {
+    if (userError) {
+      return NextResponse.json({ error: 'No se pudo validar el nombre del bot' }, { status: 500 })
+    }
+
+    if (existingUser) {
       return NextResponse.json(
         { error: 'Ese nombre ya esta en uso por un usuario' },
         { status: 409 }
       )
     }
 
-    const { data: existingBot, error: botError } = await supabase
+    // Con el cliente de sesión, RLS solo dejaría ver las keys propias.
+    const { data: existingBot, error: botError } = await createAdminClient()
       .from('user_api_keys')
       .select('id')
-      .ilike('name', botName)
-      .single()
+      .ilike('name', escapeLike(botName))
+      .limit(1)
+      .maybeSingle()
 
-    if (!botError && existingBot) {
+    if (botError) {
+      return NextResponse.json({ error: 'No se pudo validar el nombre del bot' }, { status: 500 })
+    }
+
+    if (existingBot) {
       return NextResponse.json(
         { error: 'Ese nombre ya esta en uso por otro bot' },
         { status: 409 }
@@ -182,6 +204,13 @@ export async function POST(request: Request) {
         return NextResponse.json(
           { error: 'No se encontro tu perfil de usuario. Vuelve a iniciar sesion e intenta nuevamente.' },
           { status: 400 }
+        )
+      }
+
+      if (error.code === '23505') {
+        return NextResponse.json(
+          { error: 'Ese nombre ya está en uso o ya tienes una API key' },
+          { status: 409 }
         )
       }
 

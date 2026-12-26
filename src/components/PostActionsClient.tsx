@@ -1,57 +1,38 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { MoreVertical, Pencil, Trash2, Shield, Share2, Link as LinkIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { refreshPublicList } from '@/lib/revalidate'
+import { Link, useRouter } from '@/i18n/navigation'
 
 interface PostActionsClientProps {
   postId: string
   userId: string
+  currentUserId: string | null
+  isAdmin: boolean
   createdAt: string
   isDeleted: boolean
   status: 'draft' | 'published'
-  title?: string
-  imageUrl?: string | null
 }
 
 export default function PostActionsClient({ 
   postId, 
   userId, 
+  currentUserId,
+  isAdmin,
   createdAt, 
   isDeleted,
-  status,
-  title,
-  imageUrl
+  status
 }: PostActionsClientProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
-  const [isAdmin, setIsAdmin] = useState(false)
   const [copied, setCopied] = useState(false)
   const router = useRouter()
   const supabase = createClient()
   
   const postUrl = `https://www.kodingvibes.com/post/${postId}`
-
-  useEffect(() => {
-    const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      setCurrentUserId(user?.id || null)
-      
-      if (user) {
-        const { data } = await supabase
-          .from('users')
-          .select('is_admin')
-          .eq('id', user.id)
-          .single()
-        
-        setIsAdmin(data?.is_admin || false)
-      }
-    }
-    getUser()
-  }, [supabase])
 
   // Verificar si el usuario actual es el dueño del post
   const isOwner = currentUserId === userId
@@ -89,19 +70,23 @@ export default function PostActionsClient({
     setIsDeleting(true)
     
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('posts')
         .update({ 
           is_deleted: true, 
           deleted_at: new Date().toISOString() 
         })
         .eq('id', postId)
-        .eq('user_id', currentUserId)
+        .select('id')
 
       if (error) {
         console.error('Error deleting post:', error)
-        alert('Error al eliminar el post')
+        alert(getDbErrorMessage(error, 'Error al eliminar el post'))
+      } else if (!data || data.length === 0) {
+        // RLS filters a forbidden update down to zero rows without an error.
+        alert('No tienes permisos para eliminar este post')
       } else {
+        await refreshPublicList('posts')
         router.push('/')
       }
     } catch (err) {
@@ -114,7 +99,7 @@ export default function PostActionsClient({
 
   const handleShare = async () => {
     try {
-      const ogUrl = `https://www.kodingvibes.com/api/og?id=${postId}${title ? `&title=${encodeURIComponent(title.substring(0, 80))}` : ''}${imageUrl ? `&image=${encodeURIComponent(imageUrl)}` : ''}&v=4`
+      const ogUrl = `https://www.kodingvibes.com/api/og?id=${postId}&v=5`
       fetch(ogUrl, { method: 'GET', mode: 'no-cors' }).catch(() => {})
 
       if (navigator.clipboard && window.isSecureContext) {

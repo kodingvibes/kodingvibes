@@ -92,6 +92,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
                 <button
                   type="button"
                   onClick={() => removeTag(tag)}
+                  aria-label={`Quitar tag ${getTagLabel(tag)}`}
                   className="hover:opacity-70 transition-opacity"
                 >
                   <X className="h-3 w-3" />
@@ -108,6 +109,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
           type="button"
           onClick={() => setIsOpen(!isOpen)}
           disabled={selectedTags.length >= maxTags}
+          aria-expanded={isOpen}
           className="w-full flex items-center gap-2 px-4 py-2.5 border border-input rounded-lg bg-background text-sm hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Tag className="h-4 w-4 text-muted-foreground" />
@@ -125,6 +127,7 @@ export default function TagInput({ selectedTags, onChange, maxTags = 5, groupTag
               <input
                 type="text"
                 placeholder="Buscar tags..."
+                aria-label="Buscar tags"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full px-3 py-1.5 text-sm bg-background border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"

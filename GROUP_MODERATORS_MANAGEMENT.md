@@ -14,11 +14,11 @@ Se agregaron tres nuevas políticas RLS:
 
 - **`group_creator_can_update_member_roles`**: Permite al creador del canal actualizar los roles de cualquier miembro
 - **`group_creator_can_remove_members`**: Permite al creador del canal eliminar cualquier miembro
-- **`group_moderators_can_remove_members`**: Permite a moderadores y admins eliminar miembros (excepto al creador)
+- **`group_moderators_can_remove_members`**: Permite a moderadores y admins eliminar miembros (excepto al creador). Desde `20261226120000`, un moderador solo puede remover miembros comunes
 
 ### 2. Interfaz de Usuario
 
-#### Archivo: `src/app/group/[slug]/admin/page.tsx`
+#### Archivo: `src/app/[locale]/group/[slug]/admin/page.tsx`
 
 **Nuevas características:**
 
@@ -51,10 +51,13 @@ Se agregaron tres nuevas políticas RLS:
 - Todos los permisos de miembro
 - Puede gestionar tags del canal
 - Puede acceder a la página de administración
+- Puede remover miembros comunes, pero no a otros moderadores ni admins
+- No puede editar ni eliminar posts de otros
 
 ### 3. **Admin** (`admin`)
 - Todos los permisos de moderador
-- Permisos administrativos adicionales
+- Puede agregar miembros con `add_group_member()`, la única forma de entrar en un canal privado
+- Puede remover a cualquier miembro excepto al creador
 - No puede cambiar roles (solo el creador)
 
 ### 4. **Creador** (implícito)

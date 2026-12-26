@@ -1,8 +1,9 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import Link from 'next/link'
-import { useRouter, useParams } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { useParams } from 'next/navigation'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
 import { 
   ArrowLeft, Plus, Trash2, AlertCircle, 
@@ -31,10 +32,36 @@ type GroupMember = {
   role: 'member' | 'moderator' | 'admin'
   joined_at: string
   users: {
-    username: string
+    username: string | null
     name: string | null
     avatar_url: string | null
   }
+}
+
+const getMemberLabel = (member: GroupMember) =>
+  member.users.username ?? member.users.name ?? 'usuario'
+
+function MemberAvatar({ member }: { member: GroupMember }) {
+  const [imageError, setImageError] = useState(false)
+  const label = getMemberLabel(member)
+
+  if (member.users.avatar_url && !imageError) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src={member.users.avatar_url}
+        alt={label}
+        className="w-10 h-10 rounded-full object-cover"
+        onError={() => setImageError(true)}
+      />
+    )
+  }
+
+  return (
+    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-white font-semibold text-sm">
+      {label.charAt(0).toUpperCase()}
+    </div>
+  )
 }
 
 type TabType = 'settings' | 'tags' | 'moderators'
@@ -77,6 +104,9 @@ export default function GroupAdminPage() {
   // Moderators tab state
   const [searchQuery, setSearchQuery] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
+  const [newMemberUsername, setNewMemberUsername] = useState('')
+  const [canAddMembers, setCanAddMembers] = useState(false)
+  const [canManageTags, setCanManageTags] = useState(false)
   const membersPerPage = 10
   
   const supabase = createClient()
@@ -111,54 +141,67 @@ export default function GroupAdminPage() {
         setGroupIconUrl(groupData.icon_url || null)
         setGroupBannerUrl(groupData.banner_url || null)
 
-        // Check if user is admin of the group
-        const { data: memberData } = await supabase
-          .from('group_members')
-          .select('role')
-          .eq('group_id', groupData.id)
-          .eq('user_id', user.id)
-          .single()
+        const [{ data: memberData }, { data: userData }] = await Promise.all([
+          supabase
+            .from('group_members')
+            .select('role')
+            .eq('group_id', groupData.id)
+            .eq('user_id', user.id)
+            .maybeSingle(),
+          supabase
+            .from('users')
+            .select('is_admin')
+            .eq('id', user.id)
+            .maybeSingle(),
+        ])
 
         const userIsCreator = groupData.created_by === user.id
-        const userIsAdmin = memberData?.role === 'admin' || memberData?.role === 'moderator'
+        const userIsGroupStaff = userIsCreator || memberData?.role === 'admin' || memberData?.role === 'moderator'
 
-        if (!userIsCreator && !userIsAdmin) {
+        if (!userIsGroupStaff && !userData?.is_admin) {
           router.push(`/channel/${slug}`)
           return
         }
 
         setIsAdmin(true)
         setIsCreator(userIsCreator)
+        setCanManageTags(userIsGroupStaff)
+        setCanAddMembers(userIsCreator || memberData?.role === 'admin')
 
-        // Fetch group tags
-        const { data: tagsData, error: tagsError } = await supabase
-          .from('group_tags')
-          .select('*')
-          .eq('group_id', groupData.id)
-          .order('created_at', { ascending: true })
+        // Un admin del sitio ajeno al canal solo puede cambiar los ajustes
+        if (!userIsGroupStaff) return
+
+        const [
+          { data: tagsData, error: tagsError },
+          { data: membersData, error: membersError },
+        ] = await Promise.all([
+          supabase
+            .from('group_tags')
+            .select('*')
+            .eq('group_id', groupData.id)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('group_members')
+            .select(`
+              id,
+              user_id,
+              role,
+              joined_at,
+              users (
+                username,
+                name,
+                avatar_url
+              )
+            `)
+            .eq('group_id', groupData.id)
+            .order('joined_at', { ascending: true }),
+        ])
 
         if (tagsError) {
           console.error('Error fetching tags:', tagsError)
         } else {
           setTags(tagsData || [])
         }
-
-        // Fetch group members
-        const { data: membersData, error: membersError } = await supabase
-          .from('group_members')
-          .select(`
-            id,
-            user_id,
-            role,
-            joined_at,
-            users (
-              username,
-              name,
-              avatar_url
-            )
-          `)
-          .eq('group_id', groupData.id)
-          .order('joined_at', { ascending: true })
 
         if (membersError) {
           console.error('Error fetching members:', membersError)
@@ -283,7 +326,7 @@ export default function GroupAdminPage() {
         }
       }
 
-      const { error: updateError } = await supabase
+      const { data: updatedRows, error: updateError } = await supabase
         .from('groups')
         .update({
           name: groupName.trim(),
@@ -294,9 +337,16 @@ export default function GroupAdminPage() {
           banner_url: finalBannerUrl
         })
         .eq('id', group.id)
+        .select('id')
 
       if (updateError) {
-        setError('Error al actualizar el canal: ' + updateError.message)
+        console.error('Error updating channel:', updateError)
+        setError(getDbErrorMessage(updateError, 'Error al actualizar el canal'))
+        return
+      }
+      // Un UPDATE bloqueado por RLS no da error: devuelve 0 filas
+      if (updatedRows.length === 0) {
+        setError('Solo el creador del canal puede cambiar los ajustes')
         return
       }
 
@@ -417,6 +467,44 @@ export default function GroupAdminPage() {
     }
   }
 
+  const handleAddMember = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!group || !newMemberUsername.trim()) return
+
+    setSaving(true)
+    setError(null)
+    setSuccess(null)
+
+    try {
+      const { error: addError } = await supabase.rpc('add_group_member', {
+        p_group_id: group.id,
+        p_username: newMemberUsername.trim(),
+      })
+
+      if (addError) {
+        setError(addError.message)
+        return
+      }
+
+      const { data: membersData } = await supabase
+        .from('group_members')
+        .select('id, user_id, role, joined_at, users (username, name, avatar_url)')
+        .eq('group_id', group.id)
+        .order('joined_at', { ascending: true })
+
+      if (membersData) setMembers(membersData as GroupMember[])
+
+      setSuccess(`${newMemberUsername.trim()} ya es miembro del canal`)
+      setNewMemberUsername('')
+      setTimeout(() => setSuccess(null), 3000)
+    } catch (err) {
+      console.error('Error:', err)
+      setError('Error al agregar al miembro')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleChangeRole = async (memberId: string, newRole: 'member' | 'moderator' | 'admin') => {
     if (!isCreator) {
       setError('Solo el creador del canal puede cambiar roles')
@@ -442,8 +530,8 @@ export default function GroupAdminPage() {
         member.id === memberId ? { ...member, role: newRole } : member
       ))
       
-      const memberUsername = members.find(m => m.id === memberId)?.users.username
-      setSuccess(`Rol de ${memberUsername} actualizado a ${newRole}`)
+      const changedMember = members.find(m => m.id === memberId)
+      setSuccess(`Rol de ${changedMember ? getMemberLabel(changedMember) : 'usuario'} actualizado a ${newRole}`)
       
       setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
@@ -468,7 +556,7 @@ export default function GroupAdminPage() {
       return
     }
 
-    if (!confirm(`¿Estás seguro de que quieres remover a ${member.users.username} del canal?`)) {
+    if (!confirm(`¿Estás seguro de que quieres remover a ${getMemberLabel(member)} del canal?`)) {
       return
     }
 
@@ -488,7 +576,7 @@ export default function GroupAdminPage() {
       }
 
       setMembers(members.filter(m => m.id !== memberId))
-      setSuccess(`${member.users.username} ha sido removido del canal`)
+      setSuccess(`${getMemberLabel(member)} ha sido removido del canal`)
       
       setTimeout(() => setSuccess(null), 3000)
     } catch (err) {
@@ -525,7 +613,7 @@ export default function GroupAdminPage() {
             className="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
-            Volver al grupo
+            Volver al canal
           </Link>
           
           <div className="flex items-center gap-4">
@@ -578,23 +666,25 @@ export default function GroupAdminPage() {
                 Ajustes
               </div>
             </button>
-            <button
-              onClick={() => setActiveTab('tags')}
-              className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === 'tags'
-                  ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <Tag className="w-4 h-4" />
-                Tags
-                <span className="ml-1 px-2 py-0.5 text-xs rounded-full bg-gray-200 dark:bg-gray-700">
-                  {tags.length}/10
-                </span>
-              </div>
-            </button>
-            {isCreator && (
+            {canManageTags && (
+              <button
+                onClick={() => setActiveTab('tags')}
+                className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
+                  activeTab === 'tags'
+                    ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Tag className="w-4 h-4" />
+                  Tags
+                  <span className="ml-1 px-2 py-0.5 text-xs rounded-full bg-gray-200 dark:bg-gray-700">
+                    {tags.length}/10
+                  </span>
+                </div>
+              </button>
+            )}
+            {(isCreator || canAddMembers) && (
               <button
                 onClick={() => setActiveTab('moderators')}
                 className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
@@ -605,7 +695,7 @@ export default function GroupAdminPage() {
               >
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4" />
-                  Moderadores
+                  Miembros
                   <span className="ml-1 px-2 py-0.5 text-xs rounded-full bg-gray-200 dark:bg-gray-700">
                     {members.length}
                   </span>
@@ -678,6 +768,7 @@ export default function GroupAdminPage() {
                         <button
                           type="button"
                           onClick={removeIcon}
+                          aria-label="Quitar icono"
                           className="absolute top-1 right-1 z-10 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition-colors"
                         >
                           <X className="w-3 h-3" />
@@ -694,17 +785,17 @@ export default function GroupAdminPage() {
                   </div>
                   
                   {/* Upload controls */}
-                  <div className="flex-1">
+                  <div className="relative flex-1">
                     <input
                       type="file"
                       accept="image/*"
                       onChange={handleIconChange}
-                      className="hidden"
+                      className="peer sr-only"
                       id="icon-upload"
                     />
                     <label
                       htmlFor="icon-upload"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg cursor-pointer transition-colors text-sm font-medium"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg cursor-pointer transition-colors text-sm font-medium peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500"
                     >
                       <Upload className="w-4 h-4" />
                       Subir icono
@@ -734,6 +825,7 @@ export default function GroupAdminPage() {
                     <button
                       type="button"
                       onClick={removeBanner}
+                      aria-label="Quitar banner"
                       className="absolute top-2 right-2 z-10 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors"
                     >
                       <X className="w-4 h-4" />
@@ -744,18 +836,18 @@ export default function GroupAdminPage() {
                   type="file"
                   accept="image/*"
                   onChange={handleBannerChange}
-                  className="hidden"
+                  className="peer sr-only"
                   id="banner-upload"
                 />
                 <label
                   htmlFor="banner-upload"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg cursor-pointer transition-colors text-sm font-medium"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg cursor-pointer transition-colors text-sm font-medium peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500"
                 >
                   <Upload className="w-4 h-4" />
                   {groupBannerUrl ? 'Cambiar banner' : 'Subir banner'}
                 </label>
                   <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    Imagen wide. Hasta 25MB. Se reduce y convierte a WebP.
+                    Imagen wide. Hasta 25MB (GIF, 5MB). Se reduce y convierte a WebP.
                   </p>
               </div>
 
@@ -844,7 +936,7 @@ export default function GroupAdminPage() {
         )}
 
         {/* Tags Tab */}
-        {activeTab === 'tags' && (
+        {activeTab === 'tags' && canManageTags && (
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
             <div className="flex items-center gap-2 mb-6">
               <Tag className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
@@ -945,13 +1037,13 @@ export default function GroupAdminPage() {
           </div>
         )}
 
-        {/* Moderators Tab - Only visible to group creator */}
-        {activeTab === 'moderators' && isCreator && (
+        {/* Members tab: roles are changed only by the creator */}
+        {activeTab === 'moderators' && (isCreator || canAddMembers) && (
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
             <div className="flex items-center gap-2 mb-6">
               <Shield className="w-6 h-6 text-purple-600 dark:text-purple-400" />
               <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                Gestión de Moderadores
+                Miembros y moderadores
               </h2>
             </div>
 
@@ -986,13 +1078,33 @@ export default function GroupAdminPage() {
               </div>
             </div>
 
+            {canAddMembers && (
+              <form onSubmit={handleAddMember} className="flex gap-2">
+                <input
+                  type="text"
+                  aria-label="Nombre de usuario a agregar"
+                  placeholder="Agregar por nombre de usuario"
+                  value={newMemberUsername}
+                  onChange={(e) => setNewMemberUsername(e.target.value)}
+                  className="flex-1 px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+                <button
+                  type="submit"
+                  disabled={saving || !newMemberUsername.trim()}
+                  className="px-4 py-2.5 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 disabled:opacity-50 transition-colors"
+                >
+                  Agregar
+                </button>
+              </form>
+            )}
+
             {/* Members List with Role Management */}
             <div className="space-y-2">
               {(() => {
                 // Filter members based on search query
                 const filteredMembers = members.filter(member => {
                   const searchLower = searchQuery.toLowerCase()
-                  const username = member.users.username.toLowerCase()
+                  const username = (member.users.username || '').toLowerCase()
                   const name = (member.users.name || '').toLowerCase()
                   return username.includes(searchLower) || name.includes(searchLower)
                 })
@@ -1039,30 +1151,6 @@ export default function GroupAdminPage() {
                         }
                       }
 
-                      // Avatar component with fallback
-                      const AvatarDisplay = () => {
-                        const [imageError, setImageError] = useState(false)
-                        const hasAvatar = member.users.avatar_url && !imageError
-
-                        if (hasAvatar) {
-                          return (
-                            /* eslint-disable-next-line @next/next/no-img-element */
-                            <img
-                              src={member.users.avatar_url!}
-                              alt={member.users.username}
-                              className="w-10 h-10 rounded-full object-cover"
-                              onError={() => setImageError(true)}
-                            />
-                          )
-                        }
-
-                        return (
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-white font-semibold text-sm">
-                            {member.users.username[0].toUpperCase()}
-                          </div>
-                        )
-                      }
-
                       return (
                         <div
                           key={member.id}
@@ -1071,7 +1159,7 @@ export default function GroupAdminPage() {
                           {/* Avatar */}
                           <div className="flex-shrink-0">
                             <Link href={getPublicProfileHref(member.users.username, member.user_id)}>
-                              <AvatarDisplay />
+                              <MemberAvatar member={member} />
                             </Link>
                           </div>
 
@@ -1082,7 +1170,7 @@ export default function GroupAdminPage() {
                                 href={getPublicProfileHref(member.users.username, member.user_id)}
                                 className="text-sm font-medium text-gray-900 dark:text-white truncate flex items-center gap-2 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
                               >
-                                <span>{member.users.name || member.users.username}</span>
+                                <span>{member.users.name || getMemberLabel(member)}</span>
                                 {changingRole === member.id && <LoadingSpinner size="sm" />}
                               </Link>
                               {isGroupCreator && (
@@ -1100,23 +1188,25 @@ export default function GroupAdminPage() {
                               href={getPublicProfileHref(member.users.username, member.user_id)}
                               className="text-xs text-gray-500 dark:text-gray-400 truncate hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
                             >
-                              @{member.users.username}
+                              @{getMemberLabel(member)}
                             </Link>
                           </div>
 
                           {/* Role Selector - Only for non-creators */}
                           {!isGroupCreator && (
                             <div className="flex items-center gap-2 flex-shrink-0">
-                              <select
-                                value={member.role}
-                                onChange={(e) => handleChangeRole(member.id, e.target.value as 'member' | 'moderator' | 'admin')}
-                                disabled={saving}
-                                className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 disabled:opacity-50"
-                              >
-                                <option value="member">Miembro</option>
-                                <option value="moderator">Moderador</option>
-                                <option value="admin">Admin</option>
-                              </select>
+                              {isCreator && (
+                                <select
+                                  value={member.role}
+                                  onChange={(e) => handleChangeRole(member.id, e.target.value as 'member' | 'moderator' | 'admin')}
+                                  disabled={saving}
+                                  className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 disabled:opacity-50"
+                                >
+                                  <option value="member">Miembro</option>
+                                  <option value="moderator">Moderador</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              )}
 
                               <button
                                 onClick={() => handleRemoveMember(member.id, member.user_id)}

@@ -1,57 +1,65 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getBotApiKeyFromRequest, getValidBotApiKey, touchBotApiKeyUsage } from '@/lib/bot/auth'
+import { getBotVisiblePostFilter } from '@/lib/bot/group-permissions'
+import { parseBotPostFields, readBotBody, readBotUuid } from '@/lib/bot/validation'
 import { logger } from '@/lib/security/logger'
 import {
   buildPaginationMeta,
   checkBotReadRateLimit,
+  fetchBotPage,
+  limitBotRequests,
   parseBooleanQueryParam,
   parseBotPagination,
   parseUuidQueryParam,
 } from '@/lib/bot/query'
 
-interface BotPostBody {
-  title?: string
-  content?: string | null
-  groupId?: string | null
-  tags?: string[] | null
-  imageUrl?: string | null
-  status?: 'draft' | 'published'
-}
-
 export async function POST(request: Request) {
   try {
-    const body = (await request.json().catch(() => ({}))) as BotPostBody
-
+    const body = await readBotBody(request)
     const apiKey = getBotApiKeyFromRequest(request)
-    const title = typeof body.title === 'string' ? body.title.trim() : ''
-    const content = typeof body.content === 'string' ? body.content : undefined
-    const groupId = typeof body.groupId === 'string' ? body.groupId : undefined
-    const tags = Array.isArray(body.tags) ? body.tags.slice(0, 5) : undefined
-    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : undefined
-    const status = body.status === 'draft' ? 'draft' : 'published'
 
     if (!apiKey) {
       return NextResponse.json({ error: 'API key is required in headers' }, { status: 400 })
     }
 
-    if (!title || title.length < 5 || title.length > 300) {
+    const parsed = parseBotPostFields(body)
+    if (!parsed.fields) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 })
+    }
+
+    const { title, content, tags, imageUrl, status } = parsed.fields
+    if (!title) {
       return NextResponse.json({ error: 'title debe tener entre 5 y 300 caracteres' }, { status: 400 })
     }
+
+    const hasGroupId = body.groupId !== undefined && body.groupId !== null && body.groupId !== ''
+    const groupId = readBotUuid(body.groupId)
+    if (hasGroupId && !groupId) {
+      return NextResponse.json({ error: 'groupId debe ser un UUID válido' }, { status: 400 })
+    }
+
+    const key = await getValidBotApiKey(apiKey)
+    if (!key) {
+      return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
+    }
+
+    const limited = limitBotRequests(key.id, 'posts:write', 10)
+    if (limited) return limited
 
     const supabase = createAdminClient()
     const { data, error } = await supabase.rpc('create_post_with_api_key', {
       p_api_key: apiKey,
       p_title: title,
-      p_content: content,
-      p_group_id: groupId,
-      p_tags: tags,
-      p_image_url: imageUrl,
-      p_status: status,
+      p_content: content ?? undefined,
+      p_group_id: groupId ?? undefined,
+      p_tags: tags ?? undefined,
+      p_image_url: imageUrl ?? undefined,
+      p_status: status ?? 'published',
     })
 
     if (error) {
-      return NextResponse.json({ error: error.message || 'No se pudo crear el post' }, { status: 400 })
+      return NextResponse.json({ error: error.message || 'No se pudo crear el post' }, { status: error.code === '42501' ? 403 : 400 })
     }
 
     return NextResponse.json({ post: data }, { status: 201 })
@@ -116,42 +124,57 @@ export async function GET(request: Request) {
   const { page, perPage, from, to } = parsedPagination.pagination
 
   // El cliente admin salta RLS, así que replicamos aquí el predicado de
-  // posts_select_policy: nada borrado, y solo publicado o propio.
+  // posts_select_policy: nada borrado, y solo lo propio o lo publicado en
+  // canales que el dueño de la key puede ver.
+  let visibleFilter: string
+  try {
+    visibleFilter = await getBotVisiblePostFilter(key.user_id)
+  } catch (error) {
+    logger.error('Error loading bot owner groups', error)
+    return NextResponse.json({ error: 'No se pudieron cargar los posts' }, { status: 500 })
+  }
+
   const supabase = createAdminClient()
-  let query = supabase
-    .from('posts')
-    .select(
-      'id, user_id, group_id, title, content, tags, image_url, status, vote_count, created_at, updated_at, edited_at, is_bot_post, bot_name',
-      { count: 'exact' }
-    )
-    .eq('is_deleted', false)
-    .or(`status.eq.published,user_id.eq.${key.user_id}`)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .range(from, to)
+  const buildQuery = () => {
+    let query = supabase
+      .from('posts')
+      .select(
+        'id, user_id, group_id, title, content, tags, image_url, status, vote_count, created_at, updated_at, edited_at, is_bot_post, bot_name, channel:group_id(id)',
+        { count: 'exact' }
+      )
+      .eq('is_deleted', false)
+      .eq('channel.is_public', true)
+      .eq('channel.is_active', true)
+      .or(visibleFilter)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
 
-  if (mineParsed.value) {
-    query = query.eq('user_id', key.user_id)
+    if (mineParsed.value) {
+      query = query.eq('user_id', key.user_id)
+    }
+
+    if (groupIdParsed.value) {
+      query = query.eq('group_id', groupIdParsed.value)
+    }
+
+    if (statusParam) {
+      query = query.eq('status', statusParam)
+    }
+
+    return query
   }
 
-  if (groupIdParsed.value) {
-    query = query.eq('group_id', groupIdParsed.value)
-  }
+  const { rows, total, failed } = await fetchBotPage((start, end) => buildQuery().range(start, end), from, to)
 
-  if (statusParam) {
-    query = query.eq('status', statusParam)
-  }
-
-  const { data, error, count } = await query
-
-  if (error) {
+  if (failed) {
     return NextResponse.json({ error: 'No se pudieron cargar los posts' }, { status: 500 })
   }
 
   await touchBotApiKeyUsage(key.id)
 
   return NextResponse.json({
-    posts: data ?? [],
-    pagination: buildPaginationMeta(page, perPage, count ?? 0),
+    // `channel` solo existe para filtrar; no forma parte de la respuesta.
+    posts: rows.map((row) => ({ ...row, channel: undefined })),
+    pagination: buildPaginationMeta(page, perPage, total),
   })
 }
