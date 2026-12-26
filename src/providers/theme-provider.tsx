@@ -4,6 +4,10 @@ import { createContext, useContext, useEffect, useState } from 'react'
 
 type Theme = 'light' | 'dark'
 
+type DocumentWithTransition = {
+  startViewTransition?: (update: () => void) => { ready: Promise<void> }
+}
+
 interface ThemeContextType {
   theme: Theme
   toggleTheme: () => void
@@ -34,9 +38,31 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTheme = () => {
     const newTheme = theme === 'light' ? 'dark' : 'light'
+    const apply = () => {
+      document.documentElement.classList.toggle('dark', newTheme === 'dark')
+    }
     setTheme(newTheme)
     localStorage.setItem('theme', newTheme)
-    document.documentElement.classList.toggle('dark', newTheme === 'dark')
+
+    // El tema nuevo se extiende desde el botón. Donde no hay View Transitions,
+    // o si se pidió menos movimiento, cambia de golpe.
+    const start = (document as unknown as DocumentWithTransition).startViewTransition
+    if (!start || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      apply()
+      return
+    }
+
+    const rect = document.activeElement?.getBoundingClientRect()
+    const x = rect?.width ? rect.left + rect.width / 2 : window.innerWidth
+    const y = rect?.width ? rect.top + rect.height / 2 : 0
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
+
+    start.call(document, apply).ready.then(() => {
+      document.documentElement.animate(
+        { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 420, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', pseudoElement: '::view-transition-new(root)' }
+      )
+    }).catch(() => {})
   }
 
   return (

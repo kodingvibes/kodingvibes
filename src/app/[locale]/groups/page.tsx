@@ -1,6 +1,6 @@
 import { setRequestLocale } from 'next-intl/server'
 import { Link } from '@/i18n/navigation'
-import { Hash, Plus, Users, Globe } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import GroupCard, { type GroupWithMembership } from '@/components/GroupCard'
 import { createClient } from '@/lib/supabase/server'
 import { getActiveGroups, type Group } from '@/lib/public-data'
@@ -58,63 +58,47 @@ export default async function GroupsPage({ params }: Props) {
       .sort((a, b) => (b.post_count ?? 0) - (a.post_count ?? 0))
   }
 
-  const publicGroups = visibleGroups.filter((group) => group.is_public)
+  // Un canal propio ya aparece arriba.
+  const otherGroups = visibleGroups.filter((group) => group.is_public && !group.is_member)
 
   return (
-    <main className="min-h-screen bg-background">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground flex items-center gap-3">
-              <Hash className="h-8 w-8 text-primary" />
-              Canales
-            </h1>
-            <p className="text-muted-foreground mt-1">
-              Únete a canales para compartir y descubrir contenido específico
-            </p>
-          </div>
-          <Link
-            href="/channels/create"
-            className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-6 py-3 rounded-full font-semibold hover:opacity-90 transition-opacity"
-          >
-            <Plus className="h-5 w-5" />
-            Crear canal
-          </Link>
+    <main className="mx-auto max-w-6xl px-4 pb-32 pt-8 sm:px-6 sm:pb-16 lg:px-8 lg:pt-12">
+      <header className="mb-10 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-semibold sm:text-3xl">Canales</h1>
+          <p className="mt-2 text-muted-foreground">Únete a los que te interesen o crea el tuyo.</p>
         </div>
+        <Link href="/channels/create" className="btn btn-primary self-start sm:self-auto">
+          <Plus className="h-4 w-4" />
+          Crear canal
+        </Link>
+      </header>
 
-        {/* My Groups Section */}
-        {myGroups.length > 0 && (
-          <div className="mb-10">
-            <h2 className="text-xl font-semibold text-foreground mb-4 flex items-center gap-2">
-              <Users className="h-5 w-5 text-primary" />
-              Mis Canales
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {myGroups.map((group) => (
-                <GroupCard key={group.id} group={group} />
-              ))}
-            </div>
+      {myGroups.length > 0 && (
+        <section className="mb-12">
+          <h2 className="mb-4 text-xl font-semibold">Tus canales</h2>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {myGroups.map((group) => (
+              <GroupCard key={group.id} group={group} />
+            ))}
           </div>
+        </section>
+      )}
+
+      <section>
+        <h2 className="mb-4 text-xl font-semibold">{myGroups.length > 0 ? 'Más canales' : 'Canales públicos'}</h2>
+        {otherGroups.length > 0 ? (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {otherGroups.map((group) => (
+              <GroupCard key={group.id} group={group} />
+            ))}
+          </div>
+        ) : (
+          <p className="text-muted-foreground">
+            {myGroups.length > 0 ? 'Ya estás en todos los canales públicos.' : 'Todavía no hay canales públicos.'}
+          </p>
         )}
-
-        {/* Public Groups */}
-        <div className="mb-10">
-          <h2 className="text-xl font-semibold text-foreground mb-4 flex items-center gap-2">
-            <Globe className="h-5 w-5 text-green-500" />
-            Canales Públicos
-          </h2>
-          {publicGroups.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {publicGroups.map((group) => (
-                <GroupCard key={group.id} group={group} />
-              ))}
-            </div>
-          ) : (
-            <p className="text-muted-foreground">No hay canales públicos disponibles</p>
-          )}
-        </div>
-      </div>
+      </section>
     </main>
   )
 }

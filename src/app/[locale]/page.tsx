@@ -4,7 +4,6 @@ import {
   getActiveGroups,
   getFeedPosts,
   getGroupTags,
-  getHeroPosts,
   type FeedSort,
   type PostRow,
 } from '@/lib/public-data'
@@ -76,13 +75,9 @@ export default async function Home({ params, searchParams }: Props) {
     ? groups.find((item) => item.slug === channelFilter) ?? null
     : null
 
-  const [feed, heroData] = await Promise.all([
-    getFeedPosts(selectedGroup?.id ?? null, sort, page),
-    getHeroPosts(),
-  ])
+  const feed = await getFeedPosts(selectedGroup?.id ?? null, sort, page)
 
   const posts = feed.posts.map((post) => toHomePost(post, post.comments?.[0]?.count ?? 0))
-  const heroPosts = heroData.map((post) => toHomePost(post, 0))
 
   const groupIds = Array.from(
     new Set(posts.map((post) => post.group_id).filter((id): id is string => Boolean(id)))
@@ -101,7 +96,6 @@ export default async function Home({ params, searchParams }: Props) {
   return (
     <HomeFeed
       posts={posts}
-      heroPosts={heroPosts}
       groups={groups}
       selectedGroup={selectedGroup}
       tagStylesByKey={tagStylesByKey}

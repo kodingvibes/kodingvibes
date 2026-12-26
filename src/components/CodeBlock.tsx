@@ -97,7 +97,7 @@ export default function CodeBlock({ language, children }: { language: string; ch
           aria-label="Copiar código"
           className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded hover:bg-muted/60"
         >
-          {copied ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
+          {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
         </button>
       </span>
       <SyntaxHighlighter

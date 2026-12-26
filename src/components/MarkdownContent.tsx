@@ -108,7 +108,7 @@ const components: Components = {
 
 function MarkdownContent({ content, className = '' }: MarkdownContentProps) {
   return (
-    <div className={`prose prose-sm dark:prose-invert prose-slate max-w-none overflow-hidden ${className}`}>
+    <div className={`markdown prose prose-sm dark:prose-invert max-w-none overflow-hidden ${className}`}>
       <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
         {content}
       </ReactMarkdown>

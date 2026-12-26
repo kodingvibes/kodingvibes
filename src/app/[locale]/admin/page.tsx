@@ -1,7 +1,9 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { confirmAction, toast } from '@/lib/feedback'
 import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState, useCallback } from 'react'
 import { 
@@ -102,7 +104,7 @@ export default function AdminDashboardPage() {
         .single()
 
       if (!userData?.is_admin) {
-        alert('No tienes permisos para acceder a esta página')
+        toast.error('No tienes permisos para acceder a esta página')
         router.push('/')
         return
       }
@@ -133,10 +135,10 @@ export default function AdminDashboardPage() {
       setModerationRequests(prev => prev.filter(r => r.id !== requestId))
       setShowNotesModal(null)
       setAdminNotes('')
-      alert('Petición aprobada y post eliminado')
+      toast.success('Petición aprobada y post eliminado')
     } catch (error) {
       console.error('Error:', error)
-      alert(getDbErrorMessage(error, 'Error al aprobar la petición'))
+      toast.error(getDbErrorMessage(error, 'Error al aprobar la petición'))
     } finally {
       setProcessingId(null)
     }
@@ -144,7 +146,7 @@ export default function AdminDashboardPage() {
 
   const handleRejectModeration = async (requestId: string) => {
     if (!adminNotes.trim()) {
-      alert('Por favor proporciona una nota explicando el rechazo')
+      toast.error('Por favor proporciona una nota explicando el rechazo')
       return
     }
 
@@ -165,10 +167,10 @@ export default function AdminDashboardPage() {
       setModerationRequests(prev => prev.filter(r => r.id !== requestId))
       setShowNotesModal(null)
       setAdminNotes('')
-      alert('Petición rechazada')
+      toast.success('Petición rechazada')
     } catch (error) {
       console.error('Error:', error)
-      alert(getDbErrorMessage(error, 'Error al rechazar la petición'))
+      toast.error(getDbErrorMessage(error, 'Error al rechazar la petición'))
     } finally {
       setProcessingId(null)
     }
@@ -176,7 +178,7 @@ export default function AdminDashboardPage() {
 
   const handleBanUser = async () => {
     if (!banUserId || !banReason.trim()) {
-      alert('Por favor completa todos los campos')
+      toast.error('Por favor completa todos los campos')
       return
     }
 
@@ -208,17 +210,17 @@ export default function AdminDashboardPage() {
       setBanReason('')
       setBanType('temporary')
       setBanDuration('7')
-      alert('Usuario suspendido exitosamente')
+      toast.success('Usuario suspendido')
     } catch (error) {
       console.error('Error:', error)
-      alert(getDbErrorMessage(error, 'Error al suspender usuario'))
+      toast.error(getDbErrorMessage(error, 'Error al suspender usuario'))
     } finally {
       setProcessingId(null)
     }
   }
 
   const handleUnbanUser = async (userId: string) => {
-    if (!confirm('¿Estás seguro de que quieres remover la suspensión de este usuario?')) {
+    if (!(await confirmAction('¿Estás seguro de que quieres remover la suspensión de este usuario?'))) {
       return
     }
 
@@ -237,10 +239,10 @@ export default function AdminDashboardPage() {
       if (error) throw error
 
       await fetchData()
-      alert('Suspensión removida exitosamente')
+      toast.success('Suspensión removida')
     } catch (error) {
       console.error('Error:', error)
-      alert(getDbErrorMessage(error, 'Error al remover suspensión'))
+      toast.error(getDbErrorMessage(error, 'Error al remover suspensión'))
     } finally {
       setProcessingId(null)
     }
@@ -257,7 +259,7 @@ export default function AdminDashboardPage() {
       setSearchResults(data || [])
     } catch (error) {
       console.error('Error:', error)
-      alert(getDbErrorMessage(error, 'Error al buscar usuarios'))
+      toast.error(getDbErrorMessage(error, 'Error al buscar usuarios'))
     } finally {
       setSearching(false)
     }
@@ -293,7 +295,7 @@ export default function AdminDashboardPage() {
 
   return (
     <main className="min-h-screen bg-background">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="mb-8">
           <Link
@@ -305,9 +307,6 @@ export default function AdminDashboardPage() {
           </Link>
           
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-red-500 to-orange-600 flex items-center justify-center">
-              <Shield className="w-8 h-8 text-white" />
-            </div>
             <div>
               <h1 className="text-3xl font-bold text-foreground">Panel de Administración</h1>
               <p className="text-muted-foreground mt-1">
@@ -359,7 +358,7 @@ export default function AdminDashboardPage() {
           <div className="space-y-4">
             {moderationRequests.length === 0 ? (
               <div className="text-center py-12 bg-card border border-border rounded-xl">
-                <Check className="w-12 h-12 text-green-500 mx-auto mb-4" />
+                <Check className="w-12 h-12 text-success mx-auto mb-4" />
                 <p className="text-lg font-medium text-foreground">No hay peticiones pendientes</p>
                 <p className="text-sm text-muted-foreground mt-1">
                   Todas las peticiones de moderación han sido procesadas
@@ -374,7 +373,7 @@ export default function AdminDashboardPage() {
                   <div className="flex items-start justify-between mb-4">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="px-2 py-1 bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400 text-xs font-medium rounded">
+                        <span className="px-2 py-1 bg-up/10 text-up text-xs font-medium rounded">
                           {request.group?.name || 'Canal desconocido'}
                         </span>
                         <span className="text-xs text-muted-foreground">
@@ -399,7 +398,7 @@ export default function AdminDashboardPage() {
                   <div className="flex items-center gap-2 pt-4 border-t border-border">
                     <button
                       onClick={() => setShowNotesModal(request.id)}
-                      className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                      className="btn btn-primary flex-1"
                       disabled={processingId === request.id}
                     >
                       <Check className="w-4 h-4" />
@@ -410,7 +409,7 @@ export default function AdminDashboardPage() {
                         setShowNotesModal(request.id)
                         setAdminNotes('')
                       }}
-                      className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                      className="btn btn-danger flex-1"
                       disabled={processingId === request.id}
                     >
                       <X className="w-4 h-4" />
@@ -419,7 +418,7 @@ export default function AdminDashboardPage() {
                     <Link
                       href={`/post/${request.post_id}`}
                       target="_blank"
-                      className="px-4 py-2 border border-border rounded-lg text-sm hover:bg-muted transition-colors"
+                      className="btn btn-outline"
                     >
                       Ver post
                     </Link>
@@ -449,8 +448,8 @@ export default function AdminDashboardPage() {
                       <div className="flex items-center gap-2 mb-2">
                         <span className={`px-2 py-1 text-xs font-medium rounded ${
                           ban.ban_type === 'permanent'
-                            ? 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'
-                            : 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400'
+                            ? 'bg-destructive/10 text-destructive'
+                            : 'bg-up/10 text-up'
                         }`}>
                           {ban.ban_type === 'permanent' ? 'Permanente' : 'Temporal'}
                         </span>
@@ -479,11 +478,11 @@ export default function AdminDashboardPage() {
                   
                   <button
                     onClick={() => handleUnbanUser(ban.user_id)}
-                    className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                    className="btn btn-primary w-full"
                     disabled={processingId === ban.user_id}
                   >
                     <Check className="w-4 h-4" />
-                    Remover Suspensión
+                    Quitar suspensión
                   </button>
                 </div>
               ))
@@ -504,12 +503,12 @@ export default function AdminDashboardPage() {
                   onChange={(e) => setUserSearch(e.target.value)}
                   onKeyPress={(e) => e.key === 'Enter' && handleUserSearch()}
                   placeholder="Email, username o nombre..."
-                  className="flex-1 px-4 py-2 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent"
+                  className="field flex-1"
                 />
                 <button
                   onClick={handleUserSearch}
                   disabled={searching}
-                  className="px-6 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 transition-opacity flex items-center gap-2"
+                  className="btn btn-primary"
                 >
                   <Search className="w-4 h-4" />
                   Buscar
@@ -536,7 +535,7 @@ export default function AdminDashboardPage() {
                             @{user.username || 'sin_username'}
                           </h3>
                           {user.is_admin && (
-                            <span className="px-2 py-1 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 text-xs font-medium rounded flex items-center gap-1">
+                            <span className="px-2 py-1 bg-primary/10 text-primary text-xs font-medium rounded flex items-center gap-1">
                               <Shield className="w-3 h-3" />
                               Admin
                             </span>
@@ -557,7 +556,7 @@ export default function AdminDashboardPage() {
                             setBanUserId(user.id)
                             setShowBanModal(true)
                           }}
-                          className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors flex items-center gap-2"
+                          className="btn btn-danger"
                         >
                           <Ban className="w-4 h-4" />
                           Suspender
@@ -573,29 +572,35 @@ export default function AdminDashboardPage() {
 
         {/* Notes Modal */}
         {showNotesModal && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-            <div className="bg-card border border-border rounded-xl max-w-md w-full p-6">
-              <h3 className="text-lg font-semibold text-foreground mb-4">
-                Notas del Admin (opcional)
-              </h3>
+          <Dialog
+            title="Resolver petición"
+            onClose={() => {
+              setShowNotesModal(null)
+              setAdminNotes('')
+            }}
+          >
+            <p className="mb-4 mt-2 text-sm text-muted-foreground">
+              Al aprobar se elimina el post. Para rechazar, explica el motivo.
+            </p>
               <textarea
                 value={adminNotes}
                 onChange={(e) => setAdminNotes(e.target.value)}
-                placeholder="Agrega notas sobre esta decisión..."
-                className="w-full px-4 py-2 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent min-h-[100px] mb-4"
+                aria-label="Nota sobre la decisión"
+                placeholder="Nota sobre la decisión"
+                className="field min-h-[100px] mb-4"
               />
               <div className="flex gap-2">
                 <button
                   onClick={() => handleApproveModeration(showNotesModal)}
                   disabled={processingId === showNotesModal}
-                  className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors"
+                  className="btn btn-primary flex-1"
                 >
                   Aprobar
                 </button>
                 <button
                   onClick={() => handleRejectModeration(showNotesModal)}
                   disabled={processingId === showNotesModal}
-                  className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors"
+                  className="btn btn-danger flex-1"
                 >
                   Rechazar
                 </button>
@@ -604,24 +609,26 @@ export default function AdminDashboardPage() {
                     setShowNotesModal(null)
                     setAdminNotes('')
                   }}
-                  className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors"
+                  className="btn btn-outline"
                 >
                   Cancelar
                 </button>
               </div>
-            </div>
-          </div>
+          </Dialog>
         )}
 
         {/* Ban Modal */}
         {showBanModal && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-            <div className="bg-card border border-border rounded-xl max-w-md w-full p-6">
-              <h3 className="text-lg font-semibold text-foreground mb-4">
-                Suspender Usuario
-              </h3>
-              
-              <div className="space-y-4 mb-4">
+          <Dialog
+            title="Suspender usuario"
+            onClose={() => {
+              setShowBanModal(false)
+              setBanUserId(null)
+              setBanReason('')
+              setBanType('temporary')
+            }}
+          >
+              <div className="mb-4 mt-4 space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-foreground mb-2">
                     Tipo de suspensión
@@ -631,7 +638,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setBanType('temporary')}
                       className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
                         banType === 'temporary'
-                          ? 'bg-orange-600 text-white'
+                          ? 'bg-up text-white dark:text-background'
                           : 'bg-muted text-muted-foreground hover:bg-muted/80'
                       }`}
                     >
@@ -641,7 +648,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setBanType('permanent')}
                       className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
                         banType === 'permanent'
-                          ? 'bg-red-600 text-white'
+                          ? 'bg-destructive text-white dark:text-background'
                           : 'bg-muted text-muted-foreground hover:bg-muted/80'
                       }`}
                     >
@@ -658,7 +665,7 @@ export default function AdminDashboardPage() {
                     <select
                       value={banDuration}
                       onChange={(e) => setBanDuration(e.target.value)}
-                      className="w-full px-4 py-2 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent"
+                      className="field"
                     >
                       <option value="1">1 día</option>
                       <option value="3">3 días</option>
@@ -677,7 +684,7 @@ export default function AdminDashboardPage() {
                     value={banReason}
                     onChange={(e) => setBanReason(e.target.value)}
                     placeholder="Explica el motivo de la suspensión..."
-                    className="w-full px-4 py-2 bg-background border border-input rounded-lg focus:ring-2 focus:ring-ring focus:border-transparent min-h-[100px]"
+                    className="field min-h-[100px]"
                     required
                   />
                 </div>
@@ -687,7 +694,7 @@ export default function AdminDashboardPage() {
                 <button
                   onClick={handleBanUser}
                   disabled={processingId === banUserId}
-                  className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors"
+                  className="btn btn-danger flex-1"
                 >
                   Suspender
                 </button>
@@ -698,13 +705,12 @@ export default function AdminDashboardPage() {
                     setBanReason('')
                     setBanType('temporary')
                   }}
-                  className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors"
+                  className="btn btn-outline"
                 >
                   Cancelar
                 </button>
               </div>
-            </div>
-          </div>
+          </Dialog>
         )}
       </div>
     </main>

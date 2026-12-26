@@ -1,7 +1,8 @@
 'use client'
 
 import { Link } from '@/i18n/navigation'
-import { Calendar, MapPin, Video, Users } from 'lucide-react'
+import { MapPin, Video } from 'lucide-react'
+import { plural } from '@/lib/format'
 import type { Tables } from '@/types/database'
 import { getEventStatus } from '@/lib/events'
 import { getPublicProfileHref } from '@/lib/profile'
@@ -34,121 +35,69 @@ export default function EventCard({ event }: EventCardProps) {
     }).format(date)
   }
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'upcoming':
-        return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-      case 'ongoing':
-        return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
-      case 'completed':
-        return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
-      case 'cancelled':
-        return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
-      default:
-        return 'bg-gray-100 text-gray-800'
-    }
-  }
-
-  const getStatusText = (status: string) => {
-    switch (status) {
-      case 'upcoming':
-        return 'Próximo'
-      case 'ongoing':
-        return 'En curso'
-      case 'completed':
-        return 'Finalizado'
-      case 'cancelled':
-        return 'Cancelado'
-      default:
-        return status
-    }
-  }
+  const start = new Date(event.start_date)
+  const statusNote = { ongoing: 'En curso', completed: 'Finalizado', cancelled: 'Cancelado' }[status as string]
 
   return (
-    <div className="bg-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-2 flex-wrap">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(status)}`}>
-              {getStatusText(status)}
-            </span>
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-              event.event_type === 'online' 
-                ? 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200' 
-                : 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200'
-            }`}>
-              {event.event_type === 'online' ? 'Online' : 'Presencial'}
-            </span>
-          </div>
+    <article className="flex gap-4 border-b border-border py-5">
+      <div aria-hidden className="flex h-14 w-14 flex-shrink-0 flex-col items-center justify-center rounded-xl bg-muted">
+        <span className="text-xl font-bold leading-none">{start.getDate()}</span>
+        <span className="mt-0.5 text-xs text-muted-foreground">
+          {new Intl.DateTimeFormat('es-ES', { month: 'short' }).format(start)}
+        </span>
+      </div>
 
-          <h3 className="font-semibold text-foreground text-lg mb-1 line-clamp-2">
-            {event.title}
-          </h3>
+      <div className="min-w-0 flex-1">
+        <h3 className={`text-lg font-semibold leading-snug ${status === 'cancelled' ? 'line-through' : ''}`}>
+          {event.title}
+        </h3>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          {formatDate(event.start_date)}
+          {event.end_date && ` a ${formatDate(event.end_date)}`}
+          {statusNote && <strong className="ml-2 font-semibold text-foreground">{statusNote}</strong>}
+        </p>
+        {event.description && <p className="mt-2 line-clamp-2 max-w-[68ch]">{event.description}</p>}
 
-          {event.description && (
-            <p className="text-muted-foreground text-sm line-clamp-2 mb-3">
-              {event.description}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <Calendar className="h-4 w-4" />
-              <span>{formatDate(event.start_date)}</span>
-              {event.end_date && (
-                <span className="text-muted-foreground/60">
-                  - {formatDate(event.end_date)}
-                </span>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+          {meetingLink ? (
+            <a
+              href={meetingLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
+            >
+              <Video className="h-4 w-4" aria-hidden />
+              Entrar a la reunión
+            </a>
+          ) : (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {event.event_type === 'online' ? (
+                <Video className="h-4 w-4" aria-hidden />
+              ) : (
+                <MapPin className="h-4 w-4 flex-shrink-0" aria-hidden />
               )}
-            </div>
-
-            {meetingLink && (
-              <a
-                href={meetingLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 text-primary hover:underline"
-              >
-                <Video className="h-4 w-4" />
-                <span>Entrar a la reunión</span>
-              </a>
-            )}
-
-            {event.event_type === 'irl' && event.location && (
-              <div className="flex items-center gap-1.5">
-                <MapPin className="h-4 w-4" />
-                <span className="truncate max-w-[200px]">{event.location}</span>
-              </div>
-            )}
-
-            {typeof event.attendee_count === 'number' && (
-              <div className="flex items-center gap-1.5">
-                <Users className="h-4 w-4" />
-                <span>{event.attendee_count} asistente{event.attendee_count !== 1 ? 's' : ''}</span>
-                {event.max_attendees && (
-                  <span className="text-muted-foreground/60">
-                    / {event.max_attendees} max
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
+              {event.event_type === 'online' ? 'Online' : event.location || 'Presencial'}
+            </span>
+          )}
+          {typeof event.attendee_count === 'number' && (
+            <span>
+              {plural(event.attendee_count, 'asistente')}
+              {event.max_attendees ? ` de ${event.max_attendees}` : ''}
+            </span>
+          )}
           {event.users && (
-            <div className="mt-3 pt-3 border-t border-border">
-              <p className="text-sm text-muted-foreground">
-                Organizado por{' '}
-                <Link
-                  href={getPublicProfileHref(event.users.username || null, event.created_by)}
-                  className="font-medium text-foreground hover:text-primary transition-colors"
-                >
-                  @{event.users.username || 'usuario'}
-                </Link>
-              </p>
-            </div>
+            <span>
+              Organiza{' '}
+              <Link
+                href={getPublicProfileHref(event.users.username || null, event.created_by)}
+                className="font-semibold text-foreground hover:underline"
+              >
+                @{event.users.username || 'usuario'}
+              </Link>
+            </span>
           )}
         </div>
       </div>
-    </div>
+    </article>
   )
 }

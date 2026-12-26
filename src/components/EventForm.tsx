@@ -2,9 +2,10 @@
 
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { Dialog } from '@/components/ui/Dialog'
 import { getDbErrorMessage } from '@/lib/db-errors'
 import { validateURL } from '@/lib/security/validation'
-import { MapPin, Video, Users, X } from 'lucide-react'
+import { MapPin, Video, Users } from 'lucide-react'
 
 interface EventFormProps {
   groupId: string
@@ -98,23 +99,10 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-card border border-border rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        <div className="sticky top-0 bg-card border-b border-border p-4 flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Crear Nuevo Evento</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar"
-            className="p-2 hover:bg-muted rounded-lg transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+    <Dialog title="Crear evento" size="lg" onClose={onClose}>
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {error && (
-            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-200 px-4 py-3 rounded-lg">
+            <div className="bg-destructive/10 border border-destructive/30 text-destructive px-4 py-3 rounded-lg">
               {error}
             </div>
           )}
@@ -130,7 +118,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
               placeholder="Ej: Workshop de Prompt Engineering"
-              className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+              className="field"
               required
             />
           </div>
@@ -146,7 +134,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
               placeholder="Describe el evento, agenda, requisitos..."
               rows={3}
-              className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50 resize-none"
+              className="field resize-none"
             />
           </div>
 
@@ -196,7 +184,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 id="event-start_date"
                 value={formData.start_date}
                 onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
-                className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+                className="field"
                 required
               />
             </div>
@@ -209,7 +197,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 id="event-start_time"
                 value={formData.start_time}
                 onChange={(e) => setFormData({ ...formData, start_time: e.target.value })}
-                className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+                className="field"
                 required
               />
             </div>
@@ -225,7 +213,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 id="event-end_date"
                 value={formData.end_date}
                 onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
-                className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+                className="field"
               />
             </div>
             <div>
@@ -237,7 +225,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 id="event-end_time"
                 value={formData.end_time}
                 onChange={(e) => setFormData({ ...formData, end_time: e.target.value })}
-                className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+                className="field"
               />
             </div>
           </div>
@@ -254,7 +242,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 value={formData.meeting_link}
                 onChange={(e) => setFormData({ ...formData, meeting_link: e.target.value })}
                 placeholder="https://zoom.us/j/..."
-                className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+                className="field"
               />
             </div>
           ) : (
@@ -268,7 +256,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
                 value={formData.location}
                 onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                 placeholder="Dirección o lugar del evento"
-                className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+                className="field"
               />
             </div>
           )}
@@ -286,7 +274,7 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
               value={formData.max_attendees}
               onChange={(e) => setFormData({ ...formData, max_attendees: e.target.value })}
               placeholder="Sin límite"
-              className="w-full px-3 py-2 bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50"
+              className="field"
             />
           </div>
 
@@ -309,20 +297,19 @@ export default function EventForm({ groupId, userId, onClose, onSuccess }: Event
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors"
+              className="btn btn-outline flex-1"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="flex-1 px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+              className="btn btn-primary flex-1"
             >
-              {loading ? 'Creando...' : 'Crear Evento'}
+              {loading ? 'Creando...' : 'Crear evento'}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   )
 }

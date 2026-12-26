@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from '@/i18n/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { getDbErrorMessage } from '@/lib/db-errors'
+import { requireAuth, toast } from '@/lib/feedback'
 
 interface GroupJoinButtonProps {
   groupId: string
@@ -27,7 +28,6 @@ export default function GroupJoinButton({
   isCreator = false,
 }: GroupJoinButtonProps) {
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const supabase = createClient()
 
@@ -35,7 +35,6 @@ export default function GroupJoinButton({
 
   const handleJoin = async () => {
     setLoading(true)
-    setError(null)
 
     try {
       const {
@@ -44,7 +43,7 @@ export default function GroupJoinButton({
 
       if (!user) {
         // El Header abre el modal de acceso sin salir de la página
-        window.dispatchEvent(new Event('kv:auth-required'))
+        requireAuth()
         return
       }
 
@@ -54,13 +53,14 @@ export default function GroupJoinButton({
 
       if (joinError) {
         console.error('Error joining channel:', joinError)
-        setError(getDbErrorMessage(joinError, 'No se pudo unir al canal'))
+        toast.error(getDbErrorMessage(joinError, 'No se pudo unir al canal'))
         return
       }
 
+      toast.success(`Te uniste a ${groupName}`)
       router.refresh()
     } catch {
-      setError('No se pudo completar la acción')
+      toast.error('No se pudo completar la acción')
     } finally {
       setLoading(false)
     }
@@ -68,7 +68,6 @@ export default function GroupJoinButton({
 
   const handleLeave = async () => {
     setLoading(true)
-    setError(null)
 
     try {
       const {
@@ -84,13 +83,13 @@ export default function GroupJoinButton({
 
       if (leaveError) {
         console.error('Error leaving channel:', leaveError)
-        setError(getDbErrorMessage(leaveError, 'No se pudo salir del canal'))
+        toast.error(getDbErrorMessage(leaveError, 'No se pudo salir del canal'))
         return
       }
 
       router.refresh()
     } catch {
-      setError('No se pudo completar la acción')
+      toast.error('No se pudo completar la acción')
     } finally {
       setLoading(false)
     }
@@ -103,17 +102,12 @@ export default function GroupJoinButton({
         disabled={loading}
         className={
           isMember
-            ? 'px-4 py-2 border border-red-200 text-red-600 hover:bg-red-50 rounded-lg font-medium transition-colors text-sm'
-            : 'px-4 py-2 bg-primary text-primary-foreground hover:opacity-90 rounded-lg font-medium transition-opacity text-sm'
+            ? 'btn btn-outline'
+            : 'btn btn-primary'
         }
       >
-        {loading ? '...' : isMember ? 'Salir' : 'Unirse'}
+        {isMember ? 'Salir' : 'Unirse'}
       </button>
-      {error && (
-        <span className="mt-1 text-xs text-red-600" role="alert">
-          {error}
-        </span>
-      )}
       <span className="sr-only">{groupName}</span>
     </div>
   )

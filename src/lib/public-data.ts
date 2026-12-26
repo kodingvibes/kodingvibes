@@ -40,11 +40,11 @@ export type FeedSort = 'recent' | 'popular'
 export const FEED_PAGE_SIZE = 30
 
 /**
- * Cards show 280 characters at most, so the feed never carries full bodies. It
- * must stay above that number: PostCard adds its ellipsis and the "leer más"
- * link only when the text it receives is longer than its preview.
+ * Cards show a short plain-text excerpt, so the feed never carries full bodies.
+ * It must stay above EXCERPT_LENGTH in PostCard: Markdown marks are stripped
+ * from this text before it is cut again.
  */
-const FEED_CONTENT_MAX = 300
+const FEED_CONTENT_MAX = 500
 
 export type PostRow = Pick<
   Tables<'posts'>,
@@ -68,7 +68,7 @@ export type PostRow = Pick<
     avatar_url: string | null
   } | null
   comments?: { count: number }[] | null
-  groups?: { name: string; slug: string; color: string } | null
+  groups?: { name: string; slug: string; color: string; icon_url: string | null } | null
 }
 
 export type FeedPage = {
@@ -84,12 +84,8 @@ const POST_COLUMNS = `
 
 const POST_SELECT = `
   ${POST_COLUMNS},
-  comments:comments (count)
-`
-
-const HERO_SELECT = `
-  ${POST_COLUMNS},
-  groups:group_id (name, slug, color)
+  comments:comments (count),
+  groups:group_id (name, slug, color, icon_url)
 `
 
 const truncateContent = (post: PostRow): PostRow => ({
@@ -176,38 +172,6 @@ export const getFeedPosts = withFallback(unstable_cache(
   ['public-feed-page'],
   { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [POSTS_CACHE_TAG] }
 ), { posts: [], hasMore: false } as FeedPage)
-
-/**
- * Top-voted posts of the last month, for the hero carousel.
- *
- * The month window is computed per call and is NOT a cache key input, so a
- * cached entry can be up to PUBLIC_REVALIDATE_SECONDS old in its boundary. At a
- * 60-second window against a month of data that is irrelevant, and it keeps the
- * key stable instead of spawning a new entry every minute.
- */
-export const getHeroPosts = withFallback(unstable_cache(
-  async (): Promise<PostRow[]> => {
-    const supabase = createPublicClient()
-
-    const oneMonthAgo = new Date()
-    oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1)
-
-    const { data, error } = await supabase
-      .from('posts')
-      .select(HERO_SELECT)
-      .eq('is_deleted', false)
-      .eq('status', 'published')
-      .gte('vote_count', 1)
-      .gte('created_at', oneMonthAgo.toISOString())
-      .order('vote_count', { ascending: false })
-      .limit(5)
-
-    if (error) throw error
-    return ((data ?? []) as unknown as PostRow[]).map(truncateContent)
-  },
-  ['public-hero-posts'],
-  { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [POSTS_CACHE_TAG] }
-), [])
 
 /**
  * Tag colours for the channels present in a feed. Keyed by Group id.

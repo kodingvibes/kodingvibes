@@ -55,9 +55,9 @@ CREATE POLICY "Users can update own posts or admins can update any post" ON post
 - Icono púrpura de escudo junto al botón "Editar" para admins
 - Sin contador de tiempo para admins
 
-### 4. Componente PostActionsClient
+### 4. Componente PostActions
 
-**Archivo**: `src/components/PostActionsClient.tsx`
+**Archivo**: `src/components/PostActions.tsx`
 
 **Cambios**:
 - ✅ Mismas capacidades que `PostActions` pero para la página individual del post
@@ -136,7 +136,7 @@ CREATE POLICY "Users can update own posts" ON posts
 1. `supabase/migrations/20260204000007_admin_can_edit_any_post.sql` - Nueva migración
 2. `src/app/post/[id]/edit/page.tsx` - Lógica de edición actualizada
 3. `src/components/PostActions.tsx` - Menú de acciones con soporte admin
-4. `src/components/PostActionsClient.tsx` - Versión cliente del menú de acciones
+4. `src/components/PostActions.tsx` - Versión cliente del menú de acciones
 
 ## Testing
 

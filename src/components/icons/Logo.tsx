@@ -49,14 +49,6 @@ export function Logo({ className = '', size = 40 }: LogoProps) {
         strokeLinecap="round"
         fill="none"
       />
-      
-      {/* Gradient definitions */}
-      <defs>
-        <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#6366f1" />
-          <stop offset="100%" stopColor="#a855f7" />
-        </linearGradient>
-      </defs>
     </svg>
   )
 }
@@ -65,9 +57,7 @@ export function LogoFull({ className = '', size = 32 }: LogoProps) {
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <Logo size={size} />
-      <span className="font-bold text-xl tracking-tight">
-        Koding<span className="gradient-text">Vibes</span>
-      </span>
+      <span className="font-display text-base font-semibold">KodingVibes</span>
     </div>
   )
 }
