@@ -1,12 +1,15 @@
 // Service Worker para KodingVibes PWA
-// Estrategia conservadora: Network-first para contenido, Cache-first para shell
+// Solo se cachean recursos públicos (shell, estáticos e imágenes propias). Las
+// páginas y la API nunca: dependen de la sesión y sobrevivirían al logout.
 
-const CACHE_NAME = 'kodingvibes-v1';
-const STATIC_CACHE_NAME = 'kodingvibes-static-v1';
+const CACHE_NAME = 'kodingvibes-v2';
+const STATIC_CACHE_NAME = 'kodingvibes-static-v2';
+const STATIC_CACHE_MAX_ENTRIES = 150;
+const OFFLINE_URL = '/offline.html';
 
 // Recursos del shell de la app que deben cachearse
 const SHELL_URLS = [
-  '/',
+  OFFLINE_URL,
   '/manifest.json',
   '/icon-192x192.png',
   '/icon-512x512.png'
@@ -59,115 +62,73 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Fetch: estrategia conservadora
+function putInStaticCache(request, response) {
+  return caches.open(STATIC_CACHE_NAME)
+    .then((cache) => cache.put(request, response)
+      .then(() => cache.keys())
+      .then((keys) => Promise.all(
+        // keys() conserva el orden de inserción: se descartan los más antiguos
+        keys.slice(0, Math.max(0, keys.length - STATIC_CACHE_MAX_ENTRIES))
+          .map((key) => cache.delete(key))
+      )))
+    .catch(() => {});
+}
+
+function fetchAndCache(event) {
+  return fetch(event.request).then((response) => {
+    if (response && response.status === 200) {
+      event.waitUntil(putInStaticCache(event.request, response.clone()));
+    }
+    return response;
+  });
+}
+
+// Fetch: todo lo que no se intercepta aquí lo resuelve el navegador
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  
-  // Solo interceptar peticiones GET
+
   if (request.method !== 'GET') {
     return;
   }
-  
-  // Estrategia 1: API y contenido dinámico → Network-first
-  if (url.pathname.startsWith('/api/') || 
-      url.pathname.includes('/post/') ||
-      request.destination === 'document') {
-    
+
+  // Los fetch del Service Worker se rigen por connect-src de la CSP, que no
+  // incluye los hosts de imágenes externas: interceptarlas las rompería.
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) {
+    return;
+  }
+
+  // Páginas: siempre desde la red, con página offline como respaldo
+  if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          // Si la red funciona, devolver respuesta
-          if (response && response.status === 200) {
-            // Cachear respuesta exitosa
-            const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return response;
-        })
-        .catch(() => {
-          // Si falla la red, intentar desde cache
-          console.log('[SW] Red falló, sirviendo desde cache:', url.pathname);
-          return caches.match(request).then((cachedResponse) => {
-            if (cachedResponse) {
-              return cachedResponse;
-            }
-            // Si no hay cache, devolver página offline
-            if (request.destination === 'document') {
-              return caches.match('/');
-            }
-            throw new Error('No hay conexión ni cache disponible');
-          });
-        })
+      fetch(request).catch(() => caches.match(OFFLINE_URL).then((offline) => offline || Response.error()))
     );
     return;
   }
-  
-  // Estrategia 2: Recursos estáticos (CSS, JS, fuentes) → Cache-first con actualización
-  if (request.destination === 'style' || 
-      request.destination === 'script' || 
-      request.destination === 'font') {
-    
+
+  // Estáticos de Next: el nombre lleva hash, así que nunca cambian (salvo en
+  // desarrollo, donde los nombres se repiten)
+  if (url.pathname.startsWith('/_next/static/')) {
+    if (url.hostname === 'localhost') {
+      return;
+    }
     event.respondWith(
-      caches.match(request)
-        .then((cachedResponse) => {
-          if (cachedResponse) {
-            // Devolver cache y actualizar en background
-            fetch(request)
-              .then((response) => {
-                if (response && response.status === 200) {
-                  caches.open(STATIC_CACHE_NAME).then((cache) => {
-                    cache.put(request, response);
-                  });
-                }
-              })
-              .catch(() => {});
-            return cachedResponse;
-          }
-          
-          // Si no está en cache, fetch y cachear
-          return fetch(request)
-            .then((response) => {
-              if (response && response.status === 200) {
-                const responseClone = response.clone();
-                caches.open(STATIC_CACHE_NAME).then((cache) => {
-                  cache.put(request, responseClone);
-                });
-              }
-              return response;
-            });
-        })
+      caches.match(request).then((cached) => cached || fetchAndCache(event))
     );
     return;
   }
-  
-  // Estrategia 3: Imágenes y otros recursos → Network-first
+
+  // Resto de imágenes propias: network-first
   if (request.destination === 'image') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const responseClone = response.clone();
-            caches.open(STATIC_CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return response;
-        })
-        .catch(() => {
-          return caches.match(request);
-        })
+      fetchAndCache(event)
+        .catch(() => caches.match(request).then((cached) => cached || Response.error()))
     );
-    return;
   }
-  
-  // Default: network con fallback a cache
-  event.respondWith(
-    fetch(request)
-      .catch(() => caches.match(request))
-  );
 });
 
 // Manejar mensajes desde la app
@@ -226,7 +187,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const notificationData = event.notification.data || {};
-  const url = notificationData.url || '/';
+  const url = new URL(notificationData.url || '/', self.location.origin).href;
 
   if (event.action === 'close') {
     return;

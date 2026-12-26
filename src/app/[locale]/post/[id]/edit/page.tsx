@@ -1,22 +1,32 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter, useParams } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { refreshPublicList } from '@/lib/revalidate'
+import { useParams } from 'next/navigation'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { ArrowLeft, Save, Clock, Eye, Code, AlertCircle, Trash2, ImageIcon, X, Youtube, Link as LinkIcon, HelpCircle } from 'lucide-react'
-import Link from 'next/link'
 import Image from 'next/image'
 import MarkdownContent from '@/components/MarkdownContent'
 import TagInput from '@/components/TagInput'
 import { validateFile } from '@/lib/security/validation'
 import { compressImage } from '@/lib/utils'
-import { getYouTubeThumbnailUrl, normalizeYouTubeUrl } from '@/lib/youtube'
+import { getYouTubeEmbedUrlFromThumbnail, getYouTubeThumbnailUrl, normalizeYouTubeUrl } from '@/lib/youtube'
 import type { Tables } from '@/types/database'
 
 type Post = Tables<'posts'>
 type GroupTag = Tables<'group_tags'>
 
 const EDIT_WINDOW_MINUTES = 15
+
+// Los Error propios ya traen un mensaje para el usuario; los de la base de
+// datos llevan `code` y solo se muestran si vienen de nuestras funciones.
+const getErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && !('code' in error) ? error.message : getDbErrorMessage(error, fallback)
+
+// Forma comparable de la URL: una no reconocida se conserva para poder avisar
+const getVideoKey = (url: string): string => normalizeYouTubeUrl(url) ?? url.trim()
 
 export default function EditPostPage() {
   const params = useParams()
@@ -41,13 +51,15 @@ export default function EditPostPage() {
   const [timeRemaining, setTimeRemaining] = useState<number>(0)
   const [isAuthorized, setIsAuthorized] = useState(false)
   const [isAdmin, setIsAdmin] = useState(false)
-  const [isGroupAdmin, setIsGroupAdmin] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   // YouTube state
   const [youtubeUrl, setYoutubeUrl] = useState('')
   const [youtubeThumbnail, setYoutubeThumbnail] = useState<string | null>(null)
+
+  // Los borradores y los admins no tienen límite de tiempo
+  const hasTimeLimit = !isAdmin && post?.status === 'published'
 
   const checkEditWindow = useCallback((createdAt: string): number => {
     const created = new Date(createdAt).getTime()
@@ -82,7 +94,10 @@ export default function EditPostPage() {
     if (image !== null) return true
     
     // Comparar si se eliminó la imagen
-    if (existingImageUrl !== post.image_url) return true
+    if (existingImageUrl !== (post.image_url || null)) return true
+
+    // Comparar el video
+    if (getVideoKey(youtubeUrl) !== getVideoKey(post.video_url || '')) return true
     
     return false
   }
@@ -97,43 +112,31 @@ export default function EditPostPage() {
           return
         }
 
-        // Check if user is admin
-        const { data: userData } = await supabase
-          .from('users')
-          .select('is_admin')
-          .eq('id', user.id)
-          .single()
+        const [{ data: userData }, { data: postData, error: postError }] = await Promise.all([
+          supabase
+            .from('users')
+            .select('is_admin')
+            .eq('id', user.id)
+            .single(),
+          supabase
+            .from('posts')
+            .select('*')
+            .eq('id', postId)
+            .eq('is_deleted', false)
+            .single(),
+        ])
 
         const userIsAdmin = userData?.is_admin || false
         setIsAdmin(userIsAdmin)
-
-        const { data: postData, error: postError } = await supabase
-          .from('posts')
-          .select('*')
-          .eq('id', postId)
-          .single()
 
         if (postError || !postData) {
           router.push('/')
           return
         }
 
-        // Check if user is group admin
-        let userIsGroupAdmin = false
-        if (postData.group_id) {
-          const { data: memberData } = await supabase
-            .from('group_members')
-            .select('role')
-            .eq('group_id', postData.group_id)
-            .eq('user_id', user.id)
-            .single()
-          
-          userIsGroupAdmin = memberData?.role === 'admin' || memberData?.role === 'moderator'
-        }
-        setIsGroupAdmin(userIsGroupAdmin)
-
-        // Allow if user is post owner, admin, or group admin
-        if (postData.user_id !== user.id && !userIsAdmin && !userIsGroupAdmin) {
+        // Solo el autor o un admin del sitio: los moderadores de canal no
+        // pueden editar posts ajenos
+        if (postData.user_id !== user.id && !userIsAdmin) {
           router.push(`/post/${postId}`)
           return
         }
@@ -186,8 +189,7 @@ export default function EditPostPage() {
   }, [postId, router, supabase, checkEditWindow])
 
   useEffect(() => {
-    // Skip timer for admins
-    if (!isAuthorized || timeRemaining <= 0 || isAdmin) return
+    if (!isAuthorized || timeRemaining <= 0 || !hasTimeLimit) return
 
     const timer = setInterval(() => {
       setTimeRemaining((prev) => {
@@ -201,7 +203,7 @@ export default function EditPostPage() {
     }, 1000)
 
     return () => clearInterval(timer)
-  }, [isAuthorized, timeRemaining, router, postId, isAdmin])
+  }, [isAuthorized, timeRemaining, router, postId, hasTimeLimit])
 
   const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -278,21 +280,29 @@ export default function EditPostPage() {
 
   const handleYoutubeUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const url = e.target.value
+    if (!url.trim()) {
+      removeYoutube()
+      return
+    }
     setYoutubeUrl(url)
     setYoutubeThumbnail(getYouTubeThumbnailUrl(url))
   }
 
   const useYoutubeThumbnail = () => {
     if (youtubeThumbnail) {
-      setImagePreview(youtubeThumbnail)
+      setExistingImageUrl(youtubeThumbnail)
       setImage(null)
-      setExistingImageUrl(null)
+      setImagePreview(null)
     }
   }
 
   const removeYoutube = () => {
     setYoutubeUrl('')
     setYoutubeThumbnail(null)
+    // La página del post también muestra el video a partir de su thumbnail
+    if (existingImageUrl && getYouTubeEmbedUrlFromThumbnail(existingImageUrl)) {
+      setExistingImageUrl(null)
+    }
   }
 
   const isMissingVideoUrlColumn = (error: unknown): boolean => {
@@ -339,17 +349,23 @@ export default function EditPostPage() {
     setError(null)
 
     try {
-      const { error: deleteError } = await supabase
+      const { data: deletedRows, error: deleteError } = await supabase
         .from('posts')
         .update({
           is_deleted: true,
           deleted_at: new Date().toISOString(),
         })
         .eq('id', postId)
+        .select('id')
 
       if (deleteError) {
         throw deleteError
       }
+      // Un UPDATE bloqueado por RLS no da error: devuelve 0 filas
+      if (deletedRows.length === 0) {
+        throw new Error('No tienes permisos para eliminar este post')
+      }
+      await refreshPublicList('posts')
 
       // Redirigir al grupo o a la página principal
       if (post.group_id) {
@@ -368,8 +384,8 @@ export default function EditPostPage() {
         router.push('/')
       }
       router.refresh()
-    } catch {
-      setError('Error al eliminar el post')
+    } catch (error) {
+      setError(getErrorMessage(error, 'Error al eliminar el post'))
       setDeleting(false)
       setShowDeleteConfirm(false)
     }
@@ -383,9 +399,14 @@ export default function EditPostPage() {
       return
     }
 
-    // Check time limit only for non-admins
-    if (!isAdmin && timeRemaining <= 0) {
+    if (hasTimeLimit && timeRemaining <= 0) {
       setError('El tiempo de edición ha expirado')
+      return
+    }
+
+    const videoUrl = normalizeYouTubeUrl(youtubeUrl)
+    if (youtubeUrl.trim() && !videoUrl) {
+      setError('La URL de YouTube no es válida')
       return
     }
 
@@ -406,8 +427,6 @@ export default function EditPostPage() {
         imageUrl = uploadedUrl
       }
 
-      const videoUrl = normalizeYouTubeUrl(youtubeUrl)
-
       const baseUpdatePayload = {
         title: title.trim(),
         content: content.trim() || null,
@@ -418,27 +437,30 @@ export default function EditPostPage() {
 
       let updateResponse = await supabase
         .from('posts')
-        .update(videoUrl ? { ...baseUpdatePayload, video_url: videoUrl } : baseUpdatePayload)
+        .update({ ...baseUpdatePayload, video_url: videoUrl })
         .eq('id', postId)
+        .select('id')
 
-      if (updateResponse.error && videoUrl && isMissingVideoUrlColumn(updateResponse.error)) {
+      if (updateResponse.error && isMissingVideoUrlColumn(updateResponse.error)) {
         updateResponse = await supabase
           .from('posts')
           .update(baseUpdatePayload)
           .eq('id', postId)
+          .select('id')
       }
 
-      const updateError = updateResponse.error
-
-      if (updateError) {
-        throw updateError
+      if (updateResponse.error) {
+        throw updateResponse.error
+      }
+      if (updateResponse.data.length === 0) {
+        throw new Error('No tienes permisos para editar este post')
       }
 
+      await refreshPublicList('posts')
       router.push(`/post/${postId}`)
       router.refresh()
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Error al actualizar el post'
-      setError(message)
+      setError(getErrorMessage(error, 'Error al actualizar el post'))
       setSaving(false)
     }
   }
@@ -472,7 +494,7 @@ export default function EditPostPage() {
               <Clock className="h-4 w-4" />
               <span>Sin límite de tiempo (Admin)</span>
             </div>
-          ) : (
+          ) : hasTimeLimit ? (
             <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium ${
               timeRemaining < 60 
                 ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' 
@@ -481,7 +503,7 @@ export default function EditPostPage() {
               <Clock className="h-4 w-4" />
               <span>{formatTimeRemaining(timeRemaining)} restantes</span>
             </div>
-          )}
+          ) : null}
         </div>
 
         {error && (
@@ -538,6 +560,7 @@ export default function EditPostPage() {
                 <button
                   type="button"
                   onClick={removeImage}
+                  aria-label="Quitar imagen"
                   disabled={saving}
                   className="absolute top-2 right-2 z-10 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors shadow-lg disabled:opacity-50"
                 >
@@ -545,19 +568,19 @@ export default function EditPostPage() {
                 </button>
               </div>
             ) : (
-              <label className="flex flex-col items-center justify-center w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all">
+              <label className="flex flex-col items-center justify-center relative w-full h-40 border-2 border-dashed border-input rounded-xl cursor-pointer hover:border-primary hover:bg-muted/50 transition-all focus-within:ring-2 focus-within:ring-ring">
                 <div className="flex flex-col items-center">
                   <div className="w-12 h-12 bg-muted rounded-full flex items-center justify-center mb-3">
                     <ImageIcon className="h-6 w-6 text-muted-foreground" />
                   </div>
                   <span className="text-sm text-muted-foreground">Haz click para subir una imagen</span>
-                  <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP</span>
+                  <span className="text-xs text-muted-foreground mt-1">Hasta 50MB, se reduce y convierte a WebP. GIF hasta 5MB</span>
                 </div>
                 <input
                   type="file"
                   accept="image/*"
                   onChange={handleImageChange}
-                  className="hidden"
+                  className="sr-only"
                   disabled={saving}
                 />
               </label>
@@ -598,6 +621,7 @@ export default function EditPostPage() {
                 <button
                   type="button"
                   onClick={removeYoutube}
+                  aria-label="Quitar video"
                   className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors text-sm"
                   disabled={saving}
                 >
@@ -719,17 +743,15 @@ Puedes usar Markdown:
           </div>
 
           <div className="flex justify-between items-center">
-            {(isAdmin || isGroupAdmin) && (
-              <button
-                type="button"
-                onClick={() => setShowDeleteConfirm(true)}
-                disabled={saving || deleting}
-                className="px-6 py-2.5 border border-red-500 text-red-500 rounded-full font-medium hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 transition-colors flex items-center gap-2"
-              >
-                <Trash2 className="h-4 w-4" />
-                Eliminar post
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirm(true)}
+              disabled={saving || deleting}
+              className="px-6 py-2.5 border border-red-500 text-red-500 rounded-full font-medium hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 transition-colors flex items-center gap-2"
+            >
+              <Trash2 className="h-4 w-4" />
+              Eliminar post
+            </button>
             <div className="flex gap-3 ml-auto">
               <Link
                 href={`/post/${postId}`}
@@ -739,7 +761,7 @@ Puedes usar Markdown:
               </Link>
               <button
                 type="submit"
-                disabled={saving || !title.trim() || (timeRemaining <= 0 && !isAdmin) || !hasChanges()}
+                disabled={saving || !title.trim() || (hasTimeLimit && timeRemaining <= 0) || !hasChanges()}
                 className="px-6 py-2.5 bg-primary text-primary-foreground rounded-full font-medium hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center gap-2"
               >
                 <Save className="h-4 w-4" />

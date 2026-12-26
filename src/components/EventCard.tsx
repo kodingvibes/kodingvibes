@@ -1,9 +1,11 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@/i18n/navigation'
 import { Calendar, MapPin, Video, Users } from 'lucide-react'
 import type { Tables } from '@/types/database'
+import { getEventStatus } from '@/lib/events'
 import { getPublicProfileHref } from '@/lib/profile'
+import { validateURL } from '@/lib/security/validation'
 
 type Event = Tables<'events'> & {
   users?: { name: string | null; username: string | null } | null
@@ -12,10 +14,15 @@ type Event = Tables<'events'> & {
 
 interface EventCardProps {
   event: Event
-  groupSlug: string
 }
 
-export default function EventCard({ event, groupSlug }: EventCardProps) {
+export default function EventCard({ event }: EventCardProps) {
+  const status = getEventStatus(event)
+  // Quien crea el evento escribe el enlace: solo se muestra si es http(s)
+  const meetingLink = event.event_type === 'online' && event.meeting_link
+    ? validateURL(event.meeting_link).sanitized
+    : undefined
+
   const formatDate = (dateString: string) => {
     const date = new Date(dateString)
     return new Intl.DateTimeFormat('es-ES', {
@@ -62,8 +69,8 @@ export default function EventCard({ event, groupSlug }: EventCardProps) {
       <div className="flex items-start justify-between gap-4">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-2 flex-wrap">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(event.status)}`}>
-              {getStatusText(event.status)}
+            <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(status)}`}>
+              {getStatusText(status)}
             </span>
             <span className={`px-2 py-1 rounded-full text-xs font-medium ${
               event.event_type === 'online' 
@@ -74,14 +81,9 @@ export default function EventCard({ event, groupSlug }: EventCardProps) {
             </span>
           </div>
 
-          <Link 
-            href={`/channel/${groupSlug}/event/${event.id}`}
-            className="block"
-          >
-            <h3 className="font-semibold text-foreground text-lg mb-1 hover:text-primary transition-colors line-clamp-2">
-              {event.title}
-            </h3>
-          </Link>
+          <h3 className="font-semibold text-foreground text-lg mb-1 line-clamp-2">
+            {event.title}
+          </h3>
 
           {event.description && (
             <p className="text-muted-foreground text-sm line-clamp-2 mb-3">
@@ -100,11 +102,16 @@ export default function EventCard({ event, groupSlug }: EventCardProps) {
               )}
             </div>
 
-            {event.event_type === 'online' && event.meeting_link && (
-              <div className="flex items-center gap-1.5">
+            {meetingLink && (
+              <a
+                href={meetingLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 text-primary hover:underline"
+              >
                 <Video className="h-4 w-4" />
-                <span>Meeting online</span>
-              </div>
+                <span>Entrar a la reunión</span>
+              </a>
             )}
 
             {event.event_type === 'irl' && event.location && (

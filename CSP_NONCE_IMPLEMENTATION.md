@@ -99,8 +99,8 @@ export default async function RootLayout({ children }) {
 ## 🔄 Migración Paso a Paso
 
 ### Fase 1: Preparación
-1. ✅ Eliminar `dangerouslySetInnerHTML` (COMPLETADO)
-2. ✅ Mover scripts inline a archivos externos (COMPLETADO)
+1. ⏳ Dar nonce al script inline del tema en `src/app/layout.tsx` (evita el parpadeo del modo oscuro)
+2. ✅ Mover el registro del service worker a un archivo externo (COMPLETADO)
 3. ⏳ Identificar todos los scripts inline restantes
 
 ### Fase 2: Implementación
@@ -142,9 +142,9 @@ export default async function RootLayout({ children }) {
 
 ## 🎯 Estado Actual vs Objetivo
 
-### Actual (2026-02-04)
+### Actual (2026-12-26)
 ```csp
-script-src 'self' 'unsafe-eval' 'unsafe-inline' https://vercel.live;
+script-src 'self' 'unsafe-inline' https://vercel.live blob:;
 ```
 
 ### Objetivo
@@ -152,8 +152,7 @@ script-src 'self' 'unsafe-eval' 'unsafe-inline' https://vercel.live;
 script-src 'self' 'nonce-{RANDOM}' 'strict-dynamic' https://vercel.live;
 ```
 
-**Nota:** `'unsafe-eval'` puede ser necesario dependiendo de las dependencias.
-Evaluar si se puede eliminar durante la migración.
+**Nota:** `'unsafe-eval'` solo se añade en desarrollo, donde lo necesita React Refresh.
 
 ---
 

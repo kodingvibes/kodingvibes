@@ -1,8 +1,7 @@
 'use client';
 
 import { Bell, Check, Trash2, ArrowUp, MessageCircle, MessageSquare, Ban, AlertTriangle, CheckCircle, XCircle, Users, Loader2, ArrowLeft } from 'lucide-react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { Link, useRouter } from '@/i18n/navigation';
 import { useNotifications } from '@/hooks/useNotifications';
 import { Notification, NotificationType } from '@/types/notifications';
 import { formatDistanceToNow } from '@/lib/utils';
@@ -82,6 +81,7 @@ export default function NotificationsPage() {
             <Link
               href="/"
               className="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Volver al inicio"
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>
@@ -113,6 +113,7 @@ export default function NotificationsPage() {
             <Link
               href="/"
               className="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Volver al inicio"
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>
@@ -166,60 +167,62 @@ export default function NotificationsPage() {
                 {notifications.map((notification) => (
                   <div
                     key={notification.id}
-                    className={`p-4 hover:bg-muted/30 transition-colors cursor-pointer ${
+                    className={`p-4 hover:bg-muted/30 transition-colors ${
                       !notification.is_read ? 'bg-muted/20' : ''
                     }`}
-                    onClick={() => handleNotificationClick(notification)}
                   >
                     <div className="flex items-start gap-4">
-                      <div className={`p-3 rounded-xl ${notificationColors[notification.type]}`}>
-                        {notificationIcons[notification.type]}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleNotificationClick(notification)}
+                        className="flex flex-1 items-start gap-4 min-w-0 text-left"
+                      >
+                        <span className={`p-3 rounded-xl ${notificationColors[notification.type]}`}>
+                          {notificationIcons[notification.type]}
+                        </span>
 
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                            {notificationTypeLabels[notification.type]}
-                          </span>
-                          {!notification.is_read && (
-                            <span className="w-2 h-2 bg-primary rounded-full" />
-                          )}
-                        </div>
-                        <p className="font-medium text-foreground line-clamp-1">
-                          {notification.title}
-                        </p>
-                        <p className="text-sm text-muted-foreground line-clamp-2 mt-1">
-                          {notification.message}
-                        </p>
-                        <div className="flex items-center justify-between mt-2">
-                          <p className="text-xs text-muted-foreground">
-                            {formatDistanceToNow(notification.created_at)}
-                          </p>
-                          <div className="flex items-center gap-1">
+                        <span className="block flex-1 min-w-0">
+                          <span className="flex items-center gap-2 mb-1">
+                            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                              {notificationTypeLabels[notification.type]}
+                            </span>
                             {!notification.is_read && (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  markAsRead(notification.id);
-                                }}
-                                className="p-1.5 hover:bg-muted rounded-md transition-colors"
-                                title="Marcar como leída"
-                              >
-                                <Check className="h-4 w-4 text-muted-foreground" />
-                              </button>
+                              <span className="w-2 h-2 bg-primary rounded-full">
+                                <span className="sr-only">Sin leer</span>
+                              </span>
                             )}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                deleteNotification(notification.id);
-                              }}
-                              className="p-1.5 hover:bg-muted rounded-md transition-colors text-destructive"
-                              title="Eliminar"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
+                          </span>
+                          <span className="font-medium text-foreground line-clamp-1">
+                            {notification.title}
+                          </span>
+                          <span className="text-sm text-muted-foreground line-clamp-2 mt-1">
+                            {notification.message}
+                          </span>
+                          <span className="block text-xs text-muted-foreground mt-2">
+                            {formatDistanceToNow(notification.created_at)}
+                          </span>
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1 self-end">
+                        {!notification.is_read && (
+                          <button
+                            onClick={() => markAsRead(notification.id)}
+                            className="p-1.5 hover:bg-muted rounded-md transition-colors"
+                            title="Marcar como leída"
+                            aria-label="Marcar como leída"
+                          >
+                            <Check className="h-4 w-4 text-muted-foreground" />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => deleteNotification(notification.id)}
+                          className="p-1.5 hover:bg-muted rounded-md transition-colors text-destructive"
+                          title="Eliminar"
+                          aria-label="Eliminar notificación"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
                   </div>

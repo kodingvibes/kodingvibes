@@ -1,7 +1,7 @@
 'use client';
 
 import { useLocale } from 'next-intl';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname } from '@/i18n/navigation';
 import { locales, localeNames, type Locale } from '@/i18n';
 
 export default function LanguageSwitcher() {
@@ -10,15 +10,13 @@ export default function LanguageSwitcher() {
   const pathname = usePathname();
 
   const handleLocaleChange = (newLocale: Locale) => {
-    const segments = pathname.split('/');
-    segments[1] = newLocale;
-    const newPath = segments.join('/');
-    router.push(newPath);
+    router.replace(pathname, { locale: newLocale });
   };
 
   return (
     <div className="relative inline-block">
       <select
+        aria-label="Idioma"
         value={locale}
         onChange={(e) => handleLocaleChange(e.target.value as Locale)}
         className="appearance-none bg-transparent border border-border rounded-full px-3 py-2 pr-8 text-sm font-medium cursor-pointer hover:bg-muted transition-colors"

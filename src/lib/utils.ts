@@ -1,6 +1,5 @@
 import { formatDistanceToNow as formatDistanceToNowBase } from 'date-fns';
 import { es } from 'date-fns/locale';
-import imageCompression from 'browser-image-compression';
 
 export function formatDistanceToNow(date: string | Date): string {
   const dateObj = typeof date === 'string' ? new Date(date) : date;
@@ -31,7 +30,8 @@ export function cn(...inputs: (string | undefined | null | false)[]): string {
 }
 
 /**
- * Comprime una imagen para reducir su tamaño antes de subirla al bucket
+ * Comprime una imagen para reducir su tamaño antes de subirla al bucket.
+ * Los GIF se devuelven sin tocar: convertirlos a WebP les quita la animación.
  * @param file - Archivo de imagen a comprimir
  * @param options - Opciones de compresión
  * @returns Archivo comprimido
@@ -44,16 +44,20 @@ export async function compressImage(
     useWebWorker?: boolean;
   }
 ): Promise<File> {
+  if (file.type === 'image/gif') return file;
+
   const defaultOptions = {
     maxSizeMB: 1, // Máximo 1MB
     maxWidthOrHeight: 1280, // Máximo 1280px de ancho o alto (suficiente para móvil 3G)
-    useWebWorker: true,
+    // El worker de la librería carga su código desde jsDelivr y la CSP lo bloquea
+    useWebWorker: false,
     fileType: 'image/webp', // Convertir a WebP para mejor compresión
   };
 
   const compressionOptions = { ...defaultOptions, ...options };
 
   try {
+    const { default: imageCompression } = await import('browser-image-compression');
     const compressedFile = await imageCompression(file, compressionOptions);
     
     // Si el archivo comprimido es WebP, actualizar el nombre

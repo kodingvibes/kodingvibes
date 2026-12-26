@@ -2,20 +2,13 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getBotApiKeyFromRequest, getValidBotApiKey, touchBotApiKeyUsage } from '@/lib/bot/auth'
 import { canBotActOnPost, canBotModerateGroup } from '@/lib/bot/group-permissions'
+import { limitBotRequests } from '@/lib/bot/query'
+import { parseBotPostFields, readBotBody } from '@/lib/bot/validation'
 import { logger } from '@/lib/security/logger'
-
-interface Body {
-  title?: string
-  content?: string | null
-  tags?: string[] | null
-  imageUrl?: string | null
-  status?: 'draft' | 'published'
-  isDeleted?: boolean
-}
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params
-  const body = (await request.json().catch(() => ({}))) as Body
+  const body = await readBotBody(request)
   const apiKey = getBotApiKeyFromRequest(request)
 
   if (!apiKey) {
@@ -34,14 +27,27 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
 
+  if (body.isDeleted === false) {
+    return NextResponse.json({ error: 'No se puede restaurar contenido eliminado' }, { status: 400 })
+  }
+
+  const parsed = parseBotPostFields(body)
+  if (!parsed.fields) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 })
+  }
+  const fields = parsed.fields
+
+  const limited = limitBotRequests(key.id, 'posts:write', 10)
+  if (limited) return limited
+
   const supabase = createAdminClient()
   const { data: currentPost, error: currentPostError } = await supabase
     .from('posts')
-    .select('id, user_id, group_id')
+    .select('id, user_id, group_id, status, is_deleted')
     .eq('id', id)
     .single()
 
-  if (currentPostError || !currentPost) {
+  if (currentPostError || !currentPost || currentPost.is_deleted) {
     return NextResponse.json({ error: 'Post no encontrado' }, { status: 404 })
   }
 
@@ -50,7 +56,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: 'Sin permisos para gestionar este post' }, { status: 403 })
   }
 
-  if (typeof body.status === 'string' && body.status === 'published' && currentPost.group_id) {
+  // Republicar reinicia la fecha del post: serviría para subirlo en el feed.
+  if (currentPost.status === 'published' && fields.status === 'draft') {
+    return NextResponse.json({ error: 'Un post publicado no puede volver a ser borrador' }, { status: 400 })
+  }
+
+  if (fields.status === 'published' && currentPost.group_id) {
     const canModerate = await canBotModerateGroup(key.id, key.user_id, currentPost.group_id)
     const isOwnerPost = currentPost.user_id === key.user_id
     if (!isOwnerPost && !canModerate) {
@@ -68,7 +79,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     image_url?: string | null
     status?: 'draft' | 'published'
     is_deleted?: boolean
-    deleted_at?: string | null
+    deleted_at?: string
     edited_at?: string
     updated_at: string
   } = {
@@ -76,20 +87,21 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     edited_at: new Date().toISOString(),
   }
 
-  if (typeof body.title === 'string') updatePayload.title = body.title.trim()
-  if (typeof body.content === 'string' || body.content === null) updatePayload.content = body.content
-  if (Array.isArray(body.tags)) updatePayload.tags = body.tags.slice(0, 5)
-  if (typeof body.imageUrl === 'string' || body.imageUrl === null) updatePayload.image_url = body.imageUrl
-  if (body.status === 'draft' || body.status === 'published') updatePayload.status = body.status
-  if (typeof body.isDeleted === 'boolean') {
-    updatePayload.is_deleted = body.isDeleted
-    updatePayload.deleted_at = body.isDeleted ? new Date().toISOString() : null
+  if (fields.title !== undefined) updatePayload.title = fields.title
+  if (fields.content !== undefined) updatePayload.content = fields.content
+  if (fields.tags !== undefined) updatePayload.tags = fields.tags
+  if (fields.imageUrl !== undefined) updatePayload.image_url = fields.imageUrl
+  if (fields.status !== undefined) updatePayload.status = fields.status
+  if (body.isDeleted === true) {
+    updatePayload.is_deleted = true
+    updatePayload.deleted_at = new Date().toISOString()
   }
 
   const { data, error } = await supabase
     .from('posts')
     .update(updatePayload)
     .eq('id', id)
+    .eq('is_deleted', false)
     .select('*')
     .single()
 
@@ -120,6 +132,9 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!key) {
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
+
+  const limited = limitBotRequests(key.id, 'posts:write', 10)
+  if (limited) return limited
 
   const allowed = await canBotActOnPost(key.id, key.user_id, id)
   if (!allowed) {

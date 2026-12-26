@@ -1,3 +1,10 @@
+-- Bootstrap de una base NUEVA. Se ejecuta una sola vez y siempre seguido de
+-- todos los archivos de supabase/migrations/ en orden: por sí solo no deja la
+-- base segura. No volver a ejecutarlo sobre una base existente, porque recrea
+-- políticas antiguas que las migraciones eliminaron.
+-- Tras registrar al primer admin hay que crear el canal por defecto
+-- (groups.is_default = true); las migraciones no pueden, porque necesita un autor.
+
 -- Enable RLS (Row Level Security)
 alter table if exists public.posts enable row level security;
 alter table if exists public.comments enable row level security;

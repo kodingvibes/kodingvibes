@@ -65,7 +65,7 @@ async function sendPushNotification(
     } else if (response.status === 410 || response.status === 404) {
       return { success: false, error: 'subscription_expired' }
     } else {
-      return { success: false, error: `HTTP ${response.status}: ${await response.text()}` }
+      return { success: false, error: `HTTP ${response.status}` }
     }
   } catch (error) {
     return { success: false, error: error.message }
@@ -114,6 +114,15 @@ serve(async (req) => {
       throw new Error('Missing Supabase environment variables')
     }
 
+    // Internal use only. The platform's JWT check also accepts the public anon
+    // key, and this function makes requests to URLs chosen by users.
+    if (req.headers.get('Authorization') !== `Bearer ${supabaseServiceKey}`) {
+      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
     if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject) {
       throw new Error('Missing VAPID environment variables')
     }
@@ -139,7 +148,7 @@ serve(async (req) => {
 
     // Fetch user's active push subscriptions
     const subscriptionsRes = await fetch(
-      `${supabaseUrl}/rest/v1/push_subscriptions?user_id=eq.${user_id}&is_active=eq.true&select=*`,
+      `${supabaseUrl}/rest/v1/push_subscriptions?user_id=eq.${encodeURIComponent(user_id)}&is_active=eq.true&select=*`,
       {
         headers: {
           'Authorization': `Bearer ${supabaseServiceKey}`,

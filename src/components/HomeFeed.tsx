@@ -3,11 +3,12 @@
 import PostCard from '@/components/PostCard'
 import GoogleSearch from '@/components/GoogleSearch'
 import ChannelPicker from '@/components/ChannelPicker'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { TrendingUp, Clock, Hash } from 'lucide-react'
+import { createClient } from '@/lib/supabase/client'
+import { Link, useRouter } from '@/i18n/navigation'
+import { ArrowLeft, ArrowRight, TrendingUp, Clock, Hash } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Tables } from '@/types/database'
+import type { FeedSort } from '@/lib/public-data'
 
 export interface HomePost {
   id: string
@@ -27,7 +28,6 @@ export interface HomePost {
   users: {
     name: string | null
     username: string | null
-    email: string
     avatar_url: string | null
   } | null
   groups?: { name: string; slug: string; color: string } | null
@@ -42,10 +42,9 @@ interface HomeFeedProps {
   selectedGroup: Group | null
   tagStylesByKey: Record<string, { name: string; color: string }>
   activeChannelSlug: string | null
-  /** Locale-prefixed base path for the home route, e.g. "/es". */
-  homeHref: string
-  /** Locale-prefixed path builder, e.g. "/es/post/<id>". */
-  postHrefBase: string
+  sort: FeedSort
+  page: number
+  hasMore: boolean
 }
 
 const formatDate = (dateString: string) => {
@@ -67,6 +66,28 @@ const truncateContent = (content: string | null, maxLength: number = 150) => {
   return content.substring(0, maxLength).trim() + '...'
 }
 
+// Order and page live in the URL rather than in component state, so both the
+// tabs and the older posts are reachable without JavaScript.
+const feedHref = (channelSlug: string | null, sort: FeedSort, page: number = 1) => {
+  const query = new URLSearchParams()
+  if (channelSlug) query.set('channel', channelSlug)
+  if (sort !== 'recent') query.set('sort', sort)
+  if (page > 1) query.set('page', String(page))
+
+  const search = query.toString()
+  return search ? `/?${search}` : '/'
+}
+
+const sortTabClass = (active: boolean) =>
+  `flex items-center gap-2 px-4 py-2 rounded-full font-medium text-xs sm:text-sm transition-colors ${
+    active
+      ? 'bg-primary text-primary-foreground'
+      : 'bg-muted text-muted-foreground hover:bg-muted/80'
+  }`
+
+const pagerLinkClass =
+  'inline-flex items-center gap-2 px-4 py-2 rounded-full bg-muted text-foreground hover:bg-muted/80 font-medium text-sm transition-colors'
+
 export default function HomeFeed({
   posts,
   heroPosts,
@@ -74,19 +95,24 @@ export default function HomeFeed({
   selectedGroup,
   tagStylesByKey,
   activeChannelSlug,
-  homeHref,
-  postHrefBase,
+  sort,
+  page,
+  hasMore,
 }: HomeFeedProps) {
   const router = useRouter()
 
   // Data arrives already rendered from the server, so there is no loading
   // state to show and nothing to fetch on mount.
-  const [sortBy, setSortBy] = useState<'popular' | 'recent'>('recent')
   const [currentMessageIndex, setCurrentMessageIndex] = useState(0)
   const [isTransitioning, setIsTransitioning] = useState(false)
 
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
+  // undefined while the session is still unknown.
+  const [currentUserId, setCurrentUserId] = useState<string | null | undefined>(undefined)
   const [isAdmin, setIsAdmin] = useState(false)
+  const [loadedVotes, setLoadedVotes] = useState<{
+    posts: HomePost[]
+    values: Record<string, number>
+  } | null>(null)
 
   // Auth-aware affordances (owner/admin menu) are a progressive enhancement:
   // the feed renders identically without them.
@@ -97,22 +123,22 @@ export default function HomeFeed({
       let user: { id: string; is_admin?: boolean } | null = null
 
       try {
-        // Read the session from the cookie-backed endpoint rather than the
-        // browser client, so this file adds no Supabase SDK to the bundle.
+        // One cookie-backed request answers both who is signed in and whether
+        // they are an admin.
         const response = await fetch('/api/session', { credentials: 'same-origin' })
-        if (!response.ok) return
-        const payload = (await response.json()) as {
-          user?: { id: string; is_admin?: boolean } | null
+        if (response.ok) {
+          const payload = (await response.json()) as {
+            user?: { id: string; is_admin?: boolean } | null
+          }
+          user = payload.user ?? null
         }
-        user = payload.user ?? null
-
-        if (cancelled || !user) return
-
-        setCurrentUserId(user.id)
-        setIsAdmin(Boolean(user.is_admin))
       } catch {
         // Unauthenticated or offline: keep the anonymous rendering.
       }
+
+      if (cancelled) return
+      setCurrentUserId(user?.id ?? null)
+      setIsAdmin(Boolean(user?.is_admin))
     }
 
     loadCurrentUser()
@@ -121,6 +147,36 @@ export default function HomeFeed({
       cancelled = true
     }
   }, [])
+
+  // One query for the votes of the whole page instead of one per card.
+  useEffect(() => {
+    if (currentUserId === undefined) return
+
+    let cancelled = false
+
+    const loadVotes = async () => {
+      const values: Record<string, number> = {}
+
+      if (currentUserId && posts.length > 0) {
+        const { data, error } = await createClient()
+          .from('votes')
+          .select('post_id, value')
+          .eq('user_id', currentUserId)
+          .in('post_id', posts.map((post) => post.id))
+
+        if (error) console.error('Error fetching votes:', error)
+        for (const vote of data ?? []) values[vote.post_id] = vote.value
+      }
+
+      if (!cancelled) setLoadedVotes({ posts, values })
+    }
+
+    loadVotes()
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentUserId, posts])
 
   // Hero carousel rotation
   useEffect(() => {
@@ -138,19 +194,8 @@ export default function HomeFeed({
   }, [heroPosts.length])
 
   const handleGroupSelect = (group: Group | null) => {
-    if (group) {
-      router.push(`${homeHref}?channel=${encodeURIComponent(group.slug)}`)
-    } else {
-      router.push(homeHref)
-    }
+    router.push(feedHref(group?.slug ?? null, sort))
   }
-
-  const sortedPosts = [...posts].sort((a, b) => {
-    if (sortBy === 'popular') {
-      return b.vote_count - a.vote_count
-    }
-    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-  })
 
   const currentHeroPost = heroPosts[currentMessageIndex]
 
@@ -193,7 +238,7 @@ export default function HomeFeed({
                 }`}
               >
                 {currentHeroPost && (
-                  <Link href={`${postHrefBase}${currentHeroPost.id}`} className="block">
+                  <Link href={`/post/${currentHeroPost.id}`} prefetch={false} className="block">
                     {/* Group badge */}
                     {currentHeroPost.groups && (
                       <div className="flex justify-center mb-3">
@@ -288,40 +333,39 @@ export default function HomeFeed({
 
           {/* Sort tabs */}
           <div className="flex items-center gap-2 sm:ml-auto">
-            <button
-              onClick={() => setSortBy('popular')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full font-medium text-xs sm:text-sm transition-colors ${
-                sortBy === 'popular'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/80'
-              }`}
+            <Link
+              href={feedHref(activeChannelSlug, 'popular')}
+              scroll={false}
+              aria-current={sort === 'popular' ? 'true' : undefined}
+              className={sortTabClass(sort === 'popular')}
             >
               <TrendingUp className="h-4 w-4" />
               <span>Populares</span>
-            </button>
-            <button
-              onClick={() => setSortBy('recent')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full font-medium text-xs sm:text-sm transition-colors ${
-                sortBy === 'recent'
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/80'
-              }`}
+            </Link>
+            <Link
+              href={feedHref(activeChannelSlug, 'recent')}
+              scroll={false}
+              aria-current={sort === 'recent' ? 'true' : undefined}
+              className={sortTabClass(sort === 'recent')}
             >
               <Clock className="h-4 w-4" />
               <span>Recientes</span>
-            </button>
+            </Link>
           </div>
         </div>
 
         {/* Posts feed */}
-        <div className="space-y-4">
-          {sortedPosts.length > 0 ? (
-            sortedPosts.map((post) => (
+        <div id="posts" className="space-y-4 scroll-mt-24">
+          {posts.length > 0 ? (
+            posts.map((post, index) => (
               <PostCard
                 key={post.id}
                 post={post}
-                currentUserId={currentUserId}
+                currentUserId={currentUserId ?? null}
                 isAdmin={isAdmin}
+                initialUserVote={loadedVotes?.values[post.id] ?? null}
+                votesReady={loadedVotes?.posts === posts}
+                priority={index === 0}
                 tagStylesByKey={tagStylesByKey}
               />
             ))
@@ -331,19 +375,53 @@ export default function HomeFeed({
                 <TrendingUp className="h-8 w-8 text-muted-foreground" />
               </div>
               <p className="text-muted-foreground text-base sm:text-lg mb-2">
-                {selectedGroup
+                {page > 1
+                  ? 'No hay más posts'
+                  : selectedGroup
                   ? `No hay posts en ${selectedGroup.name} aún`
                   : 'No hay posts aún'}
               </p>
-              <Link
-                href={`${homeHref}/submit${selectedGroup ? `?channel=${selectedGroup.id}` : ''}`}
-                className="inline-flex items-center gap-2 text-primary hover:underline font-medium text-sm sm:text-base"
-              >
-                Sé el primero en publicar
-              </Link>
+              {page === 1 && (
+                <Link
+                  href={`/submit${selectedGroup ? `?channel=${selectedGroup.id}` : ''}`}
+                  className="inline-flex items-center gap-2 text-primary hover:underline font-medium text-sm sm:text-base"
+                >
+                  Sé el primero en publicar
+                </Link>
+              )}
             </div>
           )}
         </div>
+
+        {(page > 1 || hasMore) && (
+          <nav aria-label="Páginas de posts" className="mt-6 flex items-center justify-between gap-4">
+            {page > 1 ? (
+              <Link
+                href={feedHref(activeChannelSlug, sort, page - 1)}
+                rel="prev"
+                className={pagerLinkClass}
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Anterior
+              </Link>
+            ) : (
+              <span />
+            )}
+            <span className="text-sm text-muted-foreground">Página {page}</span>
+            {hasMore ? (
+              <Link
+                href={`${feedHref(activeChannelSlug, sort, page + 1)}#posts`}
+                rel="next"
+                className={pagerLinkClass}
+              >
+                Siguiente
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <span />
+            )}
+          </nav>
+        )}
 
         {/* Visible only to clients that never run JS: the feed above stays a
             plain list of links, and this is the explicit "show everything"
@@ -352,7 +430,7 @@ export default function HomeFeed({
           <noscript>
             <p className="mt-6 text-center text-sm text-muted-foreground">
               ¿No ves todos los canales?{' '}
-              <Link href={homeHref} className="text-primary hover:underline">
+              <Link href="/" className="text-primary hover:underline">
                 Ver todos los canales
               </Link>
             </p>

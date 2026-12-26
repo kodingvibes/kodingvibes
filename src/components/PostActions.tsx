@@ -3,7 +3,9 @@
 import { useState } from 'react'
 import { MoreVertical, Pencil, Trash2, Shield, Share2, Link as LinkIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import Link from 'next/link'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { refreshPublicList } from '@/lib/revalidate'
+import { Link } from '@/i18n/navigation'
 
 interface PostActionsProps {
   postId: string
@@ -13,8 +15,6 @@ interface PostActionsProps {
   isDeleted: boolean
   onDelete: () => void
   isAdmin?: boolean
-  title?: string
-  imageUrl?: string | null
 }
 
 export default function PostActions({ 
@@ -24,9 +24,7 @@ export default function PostActions({
   createdAt, 
   isDeleted,
   onDelete,
-  isAdmin = false,
-  title,
-  imageUrl
+  isAdmin = false
 }: PostActionsProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -74,19 +72,23 @@ export default function PostActions({
     setIsDeleting(true)
     
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('posts')
         .update({ 
           is_deleted: true, 
           deleted_at: new Date().toISOString() 
         })
         .eq('id', postId)
-        .eq('user_id', currentUserId)
+        .select('id')
 
       if (error) {
         console.error('Error deleting post:', error)
-        alert('Error al eliminar el post')
+        alert(getDbErrorMessage(error, 'Error al eliminar el post'))
+      } else if (!data || data.length === 0) {
+        // RLS filters a forbidden update down to zero rows without an error.
+        alert('No tienes permisos para eliminar este post')
       } else {
+        await refreshPublicList('posts')
         onDelete()
         setIsMenuOpen(false)
       }
@@ -100,7 +102,7 @@ export default function PostActions({
 
   const handleShare = async () => {
     try {
-      const ogUrl = `https://www.kodingvibes.com/api/og?id=${postId}${title ? `&title=${encodeURIComponent(title.substring(0, 80))}` : ''}${imageUrl ? `&image=${encodeURIComponent(imageUrl)}` : ''}&v=4`
+      const ogUrl = `https://www.kodingvibes.com/api/og?id=${postId}&v=5`
       fetch(ogUrl, { method: 'GET', mode: 'no-cors' }).catch(() => {})
 
       if (navigator.clipboard && window.isSecureContext) {

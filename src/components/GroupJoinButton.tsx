@@ -1,14 +1,16 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter } from '@/i18n/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getDbErrorMessage } from '@/lib/db-errors'
 
 interface GroupJoinButtonProps {
   groupId: string
   groupName: string
   isMember: boolean
   isDefault: boolean
+  isCreator?: boolean
 }
 
 /**
@@ -22,13 +24,14 @@ export default function GroupJoinButton({
   groupName,
   isMember,
   isDefault,
+  isCreator = false,
 }: GroupJoinButtonProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const router = useRouter()
   const supabase = createClient()
 
-  if (isDefault) return null
+  if (isDefault || (isMember && isCreator)) return null
 
   const handleJoin = async () => {
     setLoading(true)
@@ -40,7 +43,8 @@ export default function GroupJoinButton({
       } = await supabase.auth.getUser()
 
       if (!user) {
-        router.push('/?auth_required=1')
+        // El Header abre el modal de acceso sin salir de la página
+        window.dispatchEvent(new Event('kv:auth-required'))
         return
       }
 
@@ -49,7 +53,8 @@ export default function GroupJoinButton({
         .insert({ group_id: groupId, user_id: user.id })
 
       if (joinError) {
-        setError(joinError.message)
+        console.error('Error joining channel:', joinError)
+        setError(getDbErrorMessage(joinError, 'No se pudo unir al canal'))
         return
       }
 
@@ -78,7 +83,8 @@ export default function GroupJoinButton({
         .eq('user_id', user.id)
 
       if (leaveError) {
-        setError(leaveError.message)
+        console.error('Error leaving channel:', leaveError)
+        setError(getDbErrorMessage(leaveError, 'No se pudo salir del canal'))
         return
       }
 

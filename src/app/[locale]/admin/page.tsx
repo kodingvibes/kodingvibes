@@ -1,26 +1,26 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState, useCallback } from 'react'
 import { 
   Shield, AlertTriangle, Check, X, Ban, Clock, 
   User as UserIcon, ArrowLeft, Search
 } from 'lucide-react'
-import Link from 'next/link'
 import type { Tables } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
 
 type ModerationRequest = Tables<'moderation_requests'> & {
-  requester: { name: string | null; username: string | null; email: string } | null
+  requester: { name: string | null; username: string | null } | null
   post: { title: string; user_id: string } | null
   group: { name: string; slug: string } | null
 }
 
 type UserBan = Tables<'user_bans'> & {
-  user: { name: string | null; username: string | null; email: string } | null
-  banner: { name: string | null; username: string | null; email: string } | null
+  user: { name: string | null; username: string | null } | null
+  banner: { name: string | null; username: string | null } | null
 }
 
 type UserSearch = {
@@ -52,37 +52,35 @@ export default function AdminDashboardPage() {
   
   // User search
   const [userSearch, setUserSearch] = useState('')
-  const [searchResults, setSearchResults] = useState<UserSearch[]>([])
+  const [searchResults, setSearchResults] = useState<UserSearch[] | null>(null)
   const [searching, setSearching] = useState(false)
   
   const supabase = createClient()
 
   const fetchData = useCallback(async () => {
-    // Fetch pending moderation requests
-    const { data: requestsData } = await supabase
-      .from('moderation_requests')
-      .select(`
-        *,
-        requester:users!requested_by(name, username, email),
-        post:posts(title, user_id),
-        group:groups(name, slug)
-      `)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: true })
+    const [{ data: requestsData }, { data: bansData }] = await Promise.all([
+      supabase
+        .from('moderation_requests')
+        .select(`
+          *,
+          requester:users!requested_by(name, username),
+          post:posts(title, user_id),
+          group:groups(name, slug)
+        `)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('user_bans')
+        .select(`
+          *,
+          user:users!user_id(name, username),
+          banner:users!banned_by(name, username)
+        `)
+        .eq('is_active', true)
+        .order('created_at', { ascending: false }),
+    ])
 
     setModerationRequests(requestsData || [])
-
-    // Fetch active bans
-    const { data: bansData } = await supabase
-      .from('user_bans')
-      .select(`
-        *,
-        user:users!user_id(name, username, email),
-        banner:users!banned_by(name, username, email)
-      `)
-      .eq('is_active', true)
-      .order('created_at', { ascending: false })
-
     setActiveBans(bansData || [])
     setLoading(false)
   }, [supabase])
@@ -138,7 +136,7 @@ export default function AdminDashboardPage() {
       alert('Petición aprobada y post eliminado')
     } catch (error) {
       console.error('Error:', error)
-      alert('Error al aprobar la petición')
+      alert(getDbErrorMessage(error, 'Error al aprobar la petición'))
     } finally {
       setProcessingId(null)
     }
@@ -170,7 +168,7 @@ export default function AdminDashboardPage() {
       alert('Petición rechazada')
     } catch (error) {
       console.error('Error:', error)
-      alert('Error al rechazar la petición')
+      alert(getDbErrorMessage(error, 'Error al rechazar la petición'))
     } finally {
       setProcessingId(null)
     }
@@ -213,7 +211,7 @@ export default function AdminDashboardPage() {
       alert('Usuario suspendido exitosamente')
     } catch (error) {
       console.error('Error:', error)
-      alert('Error al suspender usuario')
+      alert(getDbErrorMessage(error, 'Error al suspender usuario'))
     } finally {
       setProcessingId(null)
     }
@@ -242,7 +240,7 @@ export default function AdminDashboardPage() {
       alert('Suspensión removida exitosamente')
     } catch (error) {
       console.error('Error:', error)
-      alert('Error al remover suspensión')
+      alert(getDbErrorMessage(error, 'Error al remover suspensión'))
     } finally {
       setProcessingId(null)
     }
@@ -253,17 +251,13 @@ export default function AdminDashboardPage() {
 
     setSearching(true)
     try {
-      const { data, error } = await supabase
-        .from('users')
-        .select('id, email, username, name, is_admin, created_at')
-        .or(`email.ilike.%${userSearch}%,username.ilike.%${userSearch}%,name.ilike.%${userSearch}%`)
-        .limit(10)
+      const { data, error } = await supabase.rpc('admin_search_users', { p_search: userSearch })
 
       if (error) throw error
       setSearchResults(data || [])
     } catch (error) {
       console.error('Error:', error)
-      alert('Error al buscar usuarios')
+      alert(getDbErrorMessage(error, 'Error al buscar usuarios'))
     } finally {
       setSearching(false)
     }
@@ -279,9 +273,9 @@ export default function AdminDashboardPage() {
     })
   }
 
-  const getDisplayName = (user: { name: string | null; username: string | null; email: string } | null) => {
+  const getDisplayName = (user: { name: string | null; username: string | null } | null) => {
     if (!user) return 'Usuario desconocido'
-    return user.username || user.name || user.email.split('@')[0]
+    return user.username || user.name || 'usuario'
   }
 
   if (loading) {
@@ -524,7 +518,11 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* Results */}
-            {searchResults.length > 0 && (
+            {searchResults?.length === 0 && (
+              <p className="text-center py-8 text-muted-foreground">Sin resultados</p>
+            )}
+
+            {searchResults && searchResults.length > 0 && (
               <div className="space-y-4">
                 {searchResults.map((user) => (
                   <div

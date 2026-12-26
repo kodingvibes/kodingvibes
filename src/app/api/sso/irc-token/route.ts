@@ -40,5 +40,8 @@ export async function GET() {
     .setAudience('late.kodingvibes.com')
     .sign(new TextEncoder().encode(secret))
 
-  return NextResponse.redirect(`https://late.kodingvibes.com/irc?token=${token}`)
+  // La URL lleva el token: ni cachearla ni filtrarla en el Referer.
+  return NextResponse.redirect(`https://late.kodingvibes.com/irc?token=${token}`, {
+    headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
+  })
 }

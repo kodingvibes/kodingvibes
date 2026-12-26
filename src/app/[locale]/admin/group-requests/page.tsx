@@ -1,16 +1,16 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
+import { getDbErrorMessage } from '@/lib/db-errors'
+import { Link, useRouter } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
 import { Check, X, Loader2, ArrowLeft, Clock, Shield, User as UserIcon } from 'lucide-react'
-import Link from 'next/link'
 import type { Tables } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
 
 type GroupRequest = Tables<'group_creation_requests'> & {
-  requester: { name: string | null; username: string | null; email: string } | null
+  requester: { name: string | null; username: string | null } | null
 }
 
 export default function GroupRequestsAdminPage() {
@@ -55,7 +55,7 @@ export default function GroupRequestsAdminPage() {
         .from('group_creation_requests')
         .select(`
           *,
-          requester:users!requested_by(name, username, email)
+          requester:users!requested_by(name, username)
         `)
         .eq('status', 'pending')
         .order('created_at', { ascending: true })
@@ -85,7 +85,7 @@ export default function GroupRequestsAdminPage() {
       alert('Canal aprobado exitosamente')
     } catch (error) {
       console.error('Error approving request:', error)
-      alert('Error al aprobar el canal')
+      alert(getDbErrorMessage(error, 'Error al aprobar el canal'))
     } finally {
       setProcessingId(null)
     }
@@ -117,7 +117,7 @@ export default function GroupRequestsAdminPage() {
       alert('Solicitud rechazada')
     } catch (error) {
       console.error('Error rejecting request:', error)
-      alert('Error al rechazar la solicitud')
+      alert(getDbErrorMessage(error, 'Error al rechazar la solicitud'))
     } finally {
       setProcessingId(null)
     }
@@ -159,7 +159,7 @@ export default function GroupRequestsAdminPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-foreground">Panel de Administración</h1>
-            <p className="text-muted-foreground">Solicitudes de nuevos canales</p>
+            <p className="text-muted-foreground">Solicitudes de canales anteriores</p>
           </div>
         </div>
 
@@ -172,7 +172,7 @@ export default function GroupRequestsAdminPage() {
               No hay solicitudes pendientes
             </h2>
             <p className="text-muted-foreground">
-              Cuando los usuarios soliciten crear nuevos canales, aparecerán aquí.
+              Los canales nuevos se crean al instante. Aquí solo aparecen las solicitudes antiguas.
             </p>
           </div>
         ) : (
@@ -201,7 +201,7 @@ export default function GroupRequestsAdminPage() {
                     <div className="flex items-center gap-4 text-xs text-muted-foreground">
                       <span className="flex items-center gap-1">
                         <UserIcon className="h-3.5 w-3.5" />
-                         Solicitado por: {request.requester?.name || request.requester?.email}
+                         Solicitado por: {request.requester?.name || request.requester?.username || 'usuario'}
                       </span>
                       <span>•</span>
                       <span>

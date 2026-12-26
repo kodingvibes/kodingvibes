@@ -808,7 +808,7 @@ export type Database = {
         Row: {
           id: string
           user_id: string
-          banned_by: string
+          banned_by: string | null
           reason: string
           ban_type: string
           expires_at: string | null
@@ -822,7 +822,7 @@ export type Database = {
         Insert: {
           id?: string
           user_id: string
-          banned_by: string
+          banned_by: string | null
           reason: string
           ban_type: string
           expires_at?: string | null
@@ -836,7 +836,7 @@ export type Database = {
         Update: {
           id?: string
           user_id?: string
-          banned_by?: string
+          banned_by?: string | null
           reason?: string
           ban_type?: string
           expires_at?: string | null
@@ -984,6 +984,35 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_group: {
+        Args: {
+          p_name: string
+          p_slug: string
+          p_description: string
+          p_is_public?: boolean
+        }
+        Returns: string
+      }
+      add_group_member: {
+        Args: {
+          p_group_id: string
+          p_username: string
+        }
+        Returns: undefined
+      }
+      admin_search_users: {
+        Args: {
+          p_search: string
+        }
+        Returns: {
+          id: string
+          email: string
+          username: string | null
+          name: string | null
+          is_admin: boolean
+          created_at: string
+        }[]
+      }
       approve_group_request: {
         Args: {
           request_id: string

@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ClientLayout } from "@/components/ClientLayout";
 import Script from "next/script";
-import { PushNotificationPrompt } from "@/components/PushNotificationPrompt";
 import { HomepagePrompt } from "@/components/HomepagePrompt";
 import { Plus_Jakarta_Sans } from "next/font/google";
 
@@ -24,12 +23,13 @@ export const metadata: Metadata = {
   publisher: "KodingVibes",
   metadataBase: new URL("https://www.kodingvibes.com"),
   alternates: {
-    canonical: "/",
+    // Relativo a la ruta actual: cada página se declara canónica a sí misma.
+    canonical: "./",
   },
   openGraph: {
     type: "website",
     locale: "es_ES",
-    url: "https://www.kodingvibes.com",
+    url: "./",
     siteName: "KodingVibes",
     title: "KodingVibes - Comunidad de Desarrolladores",
     description: "Una comunidad estilo Reddit para compartir conocimiento, código y experiencias de desarrollo en español.",
@@ -74,10 +74,7 @@ export const metadata: Metadata = {
     apple: [
       { url: "/icon-192x192.png", sizes: "192x192", type: "image/png" },
     ],
-    shortcut: ["/favicon.ico"],
-  },
-  verification: {
-    google: "your-google-verification-code", // Add your Google Search Console verification code
+    shortcut: ["/icon-192x192.png"],
   },
   category: "technology",
 };
@@ -93,6 +90,10 @@ export const viewport: Viewport = {
   userScalable: true,
 };
 
+// Se ejecuta antes del primer pintado para que el modo oscuro no parpadee.
+// Misma lógica que ThemeProvider.
+const THEME_SCRIPT = `try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -101,6 +102,7 @@ export default function RootLayout({
   return (
     <html lang="es" className={plusJakartaSans.variable} suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <Script
           id="sw-register"
           strategy="lazyOnload"
@@ -111,7 +113,6 @@ export default function RootLayout({
         <ClientLayout>
           {children}
         </ClientLayout>
-        <PushNotificationPrompt />
         <HomepagePrompt />
       </body>
     </html>

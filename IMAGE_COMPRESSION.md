@@ -24,9 +24,10 @@ Son automáticamente comprimidas **antes** de subirlas al bucket usando la libre
 La función `compressImage` en `src/lib/utils.ts` aplica las siguientes configuraciones:
 
 - **Tamaño máximo**: 1 MB
-- **Dimensiones máximas**: 1920px (ancho o alto)
+- **Dimensiones máximas**: 1280px (ancho o alto)
 - **Formato**: WebP (mejor compresión con calidad)
-- **Compresión**: Web Worker activado (no bloquea la UI)
+- **Web Worker**: desactivado, porque la librería carga su worker desde un CDN que la CSP bloquea
+- **GIF**: se suben sin comprimir para conservar la animación
 
 ### Ajustar la Compresión
 
@@ -35,8 +36,8 @@ Para modificar los parámetros de compresión, edita `src/lib/utils.ts`:
 ```typescript
 const defaultOptions = {
   maxSizeMB: 1,           // Cambiar tamaño máximo en MB
-  maxWidthOrHeight: 1920, // Cambiar dimensiones máximas
-  useWebWorker: true,
+  maxWidthOrHeight: 1280, // Cambiar dimensiones máximas
+  useWebWorker: false,
   fileType: 'image/webp', // Cambiar formato de salida
 };
 ```
@@ -67,54 +68,39 @@ npm run images:compress
 
 ### ¿Qué Hace el Script?
 
-1. **Lista** todas las imágenes del bucket `images/posts/`
+1. **Lista** todas las imágenes del bucket `images`
 2. **Descarga** cada imagen
 3. **Comprime** usando sharp:
-   - Redimensiona a máximo 1920px
-   - Ajusta calidad al 80%
-   - Convierte a WebP (excepto GIFs y PNGs con transparencia)
-4. **Reemplaza** la imagen original solo si el ahorro es mayor al 5%
-5. **Reporta** estadísticas de ahorro
+   - Redimensiona a máximo 1280px de ancho
+   - Ajusta calidad al 75%
+   - Convierte a WebP (los GIF se omiten; las imágenes con transparencia quedan en PNG)
+4. **Sube** el resultado solo si el ahorro es de al menos el 5%. Si el nombre no cambia, reemplaza el archivo; si cambia (`foto.jpg` pasa a `foto.webp`), sube uno nuevo y nunca pisa otra imagen que ya tenga ese nombre
+5. **Anota** cada cambio de nombre en `rename-map.json` después de cada archivo, conservando lo de ejecuciones anteriores
+6. **Reporta** estadísticas de ahorro
+
+Un archivo dañado se cuenta como fallido y el script sigue con el siguiente.
+
+### Actualizar la base de datos y borrar los originales
+
+El script **no borra** los originales que cambian de nombre, porque la base de datos
+sigue apuntando a ellos. El orden es:
+
+1. `npm run images:compress`
+2. `npm run images:rewrite -- --dry-run`, y después `npm run images:rewrite`
+3. Revisar que nada use la URL antigua antes de borrar un original a mano. El paso 2
+   actualiza `posts.image_url`, los avatares y los banners, pero **no** las imágenes
+   incrustadas en el Markdown de `posts.content` y `comments.content`
+
+Hasta borrar los originales, el bucket ocupa más espacio y no menos.
 
 ### Configuración del Script
 
 Edita `scripts/compress-existing-images.js`:
 
 ```javascript
-const MAX_WIDTH = 1920;    // Ancho máximo en píxeles
-const QUALITY = 80;        // Calidad de compresión (0-100)
+const MAX_WIDTH = 1280;    // Ancho máximo en píxeles
+const QUALITY = 75;        // Calidad de compresión (0-100)
 const BUCKET_NAME = 'images'; // Nombre del bucket
-```
-
-### Ejemplo de Salida
-
-```
-🚀 Iniciando compresión de imágenes existentes...
-
-📊 Encontradas 45 imágenes en el bucket
-
-[1/45]
-📸 Procesando: posts/image-123.jpg
-  📦 Tamaño original: 2.5 MB
-  📦 Tamaño comprimido: 450 KB
-  💾 Ahorro: 82%
-  ✅ Comprimida exitosamente
-
-...
-
-============================================================
-📈 RESUMEN DE COMPRESIÓN
-============================================================
-Total de imágenes: 45
-Procesadas: 45
-Omitidas (sin ahorro): 3
-Fallidas: 0
-
-Tamaño total original: 112.3 MB
-Tamaño total comprimido: 23.7 MB
-
-💾 Ahorro total: 88.6 MB (78.89%)
-============================================================
 ```
 
 ## 🔒 Seguridad
@@ -138,12 +124,12 @@ Antes de comprimir, todas las imágenes pasan por validación en `src/lib/securi
 
 ### Compresión del Cliente (browser-image-compression)
 - ✅ JPEG → WebP
-- ✅ PNG → WebP (si no tiene transparencia) o PNG optimizado
-- ✅ GIF → WebP (frames estáticos)
+- ✅ PNG → WebP
+- ⚠️ GIF → Se sube sin cambios
 - ✅ WebP → WebP optimizado
 
 ### Compresión del Servidor (sharp)
-- ✅ JPEG → JPEG optimizado
+- ✅ JPEG → WebP
 - ✅ PNG con transparencia → PNG optimizado
 - ✅ PNG sin transparencia → WebP
 - ✅ WebP → WebP optimizado
@@ -188,7 +174,7 @@ Verifica que `.env.local` contenga:
 - Las imágenes se comprimen **antes** de subirlas, no después
 - El script puede tardar dependiendo del número de imágenes
 - Se recomienda hacer un backup antes de ejecutar el script de compresión masiva
-- El script incluye una pausa de 500ms entre cada imagen para no sobrecargar la API
+- El script incluye una pausa de 150ms entre cada imagen para no sobrecargar la API
 
 ## 🔗 Referencias
 

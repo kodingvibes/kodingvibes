@@ -30,22 +30,33 @@ export function isPushNotificationSupported(): boolean {
 export async function getCurrentPushSubscription(): Promise<PushSubscription | null> {
   if (!isPushNotificationSupported()) return null;
 
-  const registration = await navigator.serviceWorker.ready;
-  return registration.pushManager.getSubscription();
+  // Not `serviceWorker.ready`: it never resolves when no worker is registered.
+  const registration = await navigator.serviceWorker.getRegistration();
+  return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
 // Suscribirse a notificaciones push
 export async function subscribeToPushNotifications(vapidPublicKey: string): Promise<PushSubscription | null> {
   if (!isPushNotificationSupported()) {
-    throw new Error('Push notifications not supported');
+    throw new Error('Tu navegador no admite notificaciones push');
   }
 
-  const registration = await navigator.serviceWorker.ready;
+  // getSession() no va a la red: así no se pierde el gesto del usuario que
+  // exige requestPermission().
+  const { data: { session } } = await createClient().auth.getSession();
+  if (!session) {
+    throw new Error('Debes iniciar sesión para activar las notificaciones');
+  }
+
+  const registration = await navigator.serviceWorker.getRegistration();
+  if (!registration) {
+    throw new Error('Las notificaciones push no están disponibles en este momento');
+  }
 
   // Verificar permisos
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('Notification permission denied');
+    throw new Error('No diste permiso para mostrar notificaciones');
   }
 
   // Convertir VAPID key
@@ -68,7 +79,8 @@ export async function savePushSubscription(subscription: PushSubscription): Prom
   const { data: { user } } = await supabase.auth.getUser();
   
   if (!user) {
-    throw new Error('User must be authenticated to save push subscription');
+    await subscription.unsubscribe();
+    throw new Error('Debes iniciar sesión para activar las notificaciones');
   }
   
   const { error } = await supabase
@@ -78,11 +90,12 @@ export async function savePushSubscription(subscription: PushSubscription): Prom
       subscription: subscriptionData as Json,
       is_active: true,
       device_info: navigator.userAgent,
-    });
+    }, { onConflict: 'user_id,subscription' });
 
   if (error) {
     console.error('Error saving push subscription:', error);
-    throw error;
+    await subscription.unsubscribe();
+    throw new Error('No se pudo guardar la suscripción');
   }
 }
 
@@ -95,12 +108,15 @@ export async function unsubscribeFromPushNotifications(): Promise<void> {
     await subscription.unsubscribe();
 
     // Marcar como inactiva en la BD
-    const subscriptionData = subscription.toJSON();
-    await supabase
+    const { error } = await supabase
       .from('push_subscriptions')
       .update({ is_active: false })
       .eq('is_active', true)
-      .filter('subscription->>endpoint', 'eq', subscriptionData.endpoint || '');
+      .filter('subscription->>endpoint', 'eq', subscription.endpoint);
+
+    if (error) {
+      console.error('Error deactivating push subscription:', error);
+    }
   }
 }
 
@@ -121,7 +137,19 @@ export async function checkPushSubscriptionStatus(
 
   const permission = Notification.permission;
   const subscription = await getCurrentPushSubscription();
-  const subscribed = subscription !== null;
+  let subscribed = false;
+
+  if (subscription) {
+    // El navegador comparte la suscripción entre cuentas: solo cuenta si está
+    // guardada y activa para el usuario actual (RLS filtra por usuario).
+    const { data } = await createClient()
+      .from('push_subscriptions')
+      .select('id')
+      .eq('is_active', true)
+      .filter('subscription->>endpoint', 'eq', subscription.endpoint)
+      .limit(1);
+    subscribed = Boolean(data?.length);
+  }
 
   return { supported, subscribed, permission };
 }

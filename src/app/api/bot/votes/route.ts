@@ -1,29 +1,27 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getBotApiKeyFromRequest, getValidBotApiKey, touchBotApiKeyUsage } from '@/lib/bot/auth'
-import { canBotActOnPost } from '@/lib/bot/group-permissions'
+import { canBotInteractWithPost } from '@/lib/bot/group-permissions'
+import { readBotBody, readBotUuid } from '@/lib/bot/validation'
 import { logger } from '@/lib/security/logger'
 import {
   buildPaginationMeta,
   checkBotReadRateLimit,
+  fetchBotPage,
+  limitBotRequests,
   parseBooleanQueryParam,
   parseBotPagination,
   parseUuidQueryParam,
 } from '@/lib/bot/query'
 
-interface Body {
-  postId?: string
-  value?: -1 | 1
-}
-
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as Body
+  const body = await readBotBody(request)
   const apiKey = getBotApiKeyFromRequest(request)
-  const postId = (body.postId || '').trim()
+  const postId = readBotUuid(body.postId)
   const value = body.value
 
   if (!apiKey || !postId || (value !== 1 && value !== -1)) {
-    return NextResponse.json({ error: 'API key in headers, postId and value(1|-1) are required' }, { status: 400 })
+    return NextResponse.json({ error: 'API key in headers, postId (UUID) and value(1|-1) are required' }, { status: 400 })
   }
 
   let key
@@ -38,7 +36,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
 
-  const allowed = await canBotActOnPost(key.id, key.user_id, postId)
+  const limited = limitBotRequests(key.id, 'votes:write', 30)
+  if (limited) return limited
+
+  const allowed = await canBotInteractWithPost(key.id, key.user_id, postId)
   if (!allowed) {
     return NextResponse.json({ error: 'Sin permisos para votar en este post' }, { status: 403 })
   }
@@ -58,6 +59,9 @@ export async function POST(request: Request) {
     .single()
 
   if (error) {
+    if (error.code === '42501') {
+      return NextResponse.json({ error: error.message }, { status: 403 })
+    }
     return NextResponse.json({ error: 'No se pudo registrar el voto' }, { status: 500 })
   }
 
@@ -66,12 +70,12 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as Body
+  const body = await readBotBody(request)
   const apiKey = getBotApiKeyFromRequest(request)
-  const postId = (body.postId || '').trim()
+  const postId = readBotUuid(body.postId)
 
   if (!apiKey || !postId) {
-    return NextResponse.json({ error: 'API key in headers and postId are required' }, { status: 400 })
+    return NextResponse.json({ error: 'API key in headers and postId (UUID) are required' }, { status: 400 })
   }
 
   let key
@@ -86,7 +90,10 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: 'API key inválida' }, { status: 401 })
   }
 
-  const allowed = await canBotActOnPost(key.id, key.user_id, postId)
+  const limited = limitBotRequests(key.id, 'votes:write', 30)
+  if (limited) return limited
+
+  const allowed = await canBotInteractWithPost(key.id, key.user_id, postId)
   if (!allowed) {
     return NextResponse.json({ error: 'Sin permisos para quitar voto en este post' }, { status: 403 })
   }
@@ -170,32 +177,35 @@ export async function GET(request: Request) {
   // aquí: se sigue validando para que un valor inválido dé 400 como en el resto
   // de endpoints, pero la respuesta siempre son los votos propios.
   const supabase = createAdminClient()
-  let query = supabase
-    .from('votes')
-    .select('id, post_id, user_id, value, created_at', { count: 'exact' })
-    .eq('user_id', key.user_id)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .range(from, to)
+  const buildQuery = () => {
+    let query = supabase
+      .from('votes')
+      .select('id, post_id, user_id, value, created_at', { count: 'exact' })
+      .eq('user_id', key.user_id)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
 
-  if (postIdParsed.value) {
-    query = query.eq('post_id', postIdParsed.value)
+    if (postIdParsed.value) {
+      query = query.eq('post_id', postIdParsed.value)
+    }
+
+    if (valueFilter !== null) {
+      query = query.eq('value', valueFilter)
+    }
+
+    return query
   }
 
-  if (valueFilter !== null) {
-    query = query.eq('value', valueFilter)
-  }
+  const { rows, total, failed } = await fetchBotPage((start, end) => buildQuery().range(start, end), from, to)
 
-  const { data, error, count } = await query
-
-  if (error) {
+  if (failed) {
     return NextResponse.json({ error: 'No se pudieron cargar los votos' }, { status: 500 })
   }
 
   await touchBotApiKeyUsage(key.id)
 
   return NextResponse.json({
-    votes: data ?? [],
-    pagination: buildPaginationMeta(page, perPage, count ?? 0),
+    votes: rows,
+    pagination: buildPaginationMeta(page, perPage, total),
   })
 }

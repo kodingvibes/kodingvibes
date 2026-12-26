@@ -21,15 +21,55 @@ interface UseNotificationsReturn {
   loadMore: () => Promise<void>;
 }
 
+type NotificationChange =
+  | { update: (prev: Notification[]) => Notification[] }
+  | { unreadCount: number };
+
+// The bell and /notifications each mount the hook; changes made in one are
+// applied to every mounted instance so the badge and the list stay in sync.
+const changeListeners = new Set<(change: NotificationChange) => void>();
+
+function broadcast(change: NotificationChange) {
+  changeListeners.forEach(listener => listener(change));
+}
+
 export function useNotifications(options: UseNotificationsOptions = {}): UseNotificationsReturn {
   const { limit = 50 } = options;
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const supabase = createClient();
-  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const userIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const listener = (change: NotificationChange) => {
+      if ('update' in change) {
+        setNotifications(change.update);
+      } else {
+        setUnreadCount(change.unreadCount);
+      }
+    };
+    changeListeners.add(listener);
+    return () => {
+      changeListeners.delete(listener);
+    };
+  }, []);
+
+  const refreshUnreadCount = useCallback(async (userId: string) => {
+    const { count, error: countError } = await supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .eq('is_read', false);
+
+    if (countError) {
+      console.error('Error counting unread notifications:', countError);
+      return;
+    }
+    broadcast({ unreadCount: count ?? 0 });
+  }, [supabase]);
 
   const fetchNotifications = useCallback(async (offset = 0, append = false) => {
     try {
@@ -43,26 +83,29 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
       if (!user) {
         setNotifications([]);
         setLoading(false);
-        return { notifications: [], hasMore: false };
+        return;
       }
 
       userIdRef.current = user.id;
 
-      const { data, error: fetchError, count } = await supabase
-        .from('notifications')
-        .select('*', { count: 'exact' })
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .range(offset, offset + limit - 1)
-        .returns<Notification[]>();
+      // One extra row tells whether there are more without an exact count.
+      const [{ data, error: fetchError }] = await Promise.all([
+        supabase
+          .from('notifications')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limit)
+          .returns<Notification[]>(),
+        append ? undefined : refreshUnreadCount(user.id),
+      ]);
 
       if (fetchError) {
         throw fetchError;
       }
 
-      const newNotifications = data || [];
-      const totalCount = count || 0;
-      const newHasMore = offset + newNotifications.length < totalCount;
+      const rows = data || [];
+      const newNotifications = rows.slice(0, limit);
 
       if (append) {
         setNotifications(prev => {
@@ -74,17 +117,14 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         setNotifications(newNotifications);
       }
       
-      setHasMore(newHasMore);
-      
-      return { notifications: newNotifications, hasMore: newHasMore };
+      setHasMore(rows.length > limit);
     } catch (err) {
       console.error('Error fetching notifications:', err);
       setError('Error al cargar notificaciones');
-      return { notifications: [], hasMore: false };
     } finally {
       setLoading(false);
     }
-  }, [supabase, limit]);
+  }, [supabase, limit, refreshUnreadCount]);
 
   const markAsRead = useCallback(async (notificationId: string) => {
     try {
@@ -106,15 +146,16 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         throw updateError;
       }
 
-      setNotifications(prev => 
-        prev.map(n => 
+      broadcast({
+        update: prev => prev.map(n =>
           n.id === notificationId ? { ...n, is_read: true } : n
-        )
-      );
+        ),
+      });
+      void refreshUnreadCount(userId);
     } catch (err) {
       console.error('Error marking notification as read:', err);
     }
-  }, [supabase]);
+  }, [supabase, refreshUnreadCount]);
 
   const markAllAsRead = useCallback(async () => {
     try {
@@ -136,13 +177,12 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         throw updateError;
       }
 
-      setNotifications(prev => 
-        prev.map(n => ({ ...n, is_read: true }))
-      );
+      broadcast({ update: prev => prev.map(n => ({ ...n, is_read: true })) });
+      void refreshUnreadCount(userId);
     } catch (err) {
       console.error('Error marking all notifications as read:', err);
     }
-  }, [supabase]);
+  }, [supabase, refreshUnreadCount]);
 
   const deleteNotification = useCallback(async (notificationId: string) => {
     try {
@@ -164,13 +204,12 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         throw deleteError;
       }
 
-      setNotifications(prev => 
-        prev.filter(n => n.id !== notificationId)
-      );
+      broadcast({ update: prev => prev.filter(n => n.id !== notificationId) });
+      void refreshUnreadCount(userId);
     } catch (err) {
       console.error('Error deleting notification:', err);
     }
-  }, [supabase]);
+  }, [supabase, refreshUnreadCount]);
 
   const loadMore = useCallback(async () => {
     if (!hasMore || loading) return;
@@ -179,14 +218,14 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
 
   const setupRealtimeSubscription = useCallback(() => {
     const userId = userIdRef.current;
-    if (!userId) return;
+    if (!userId) return null;
 
-    if (channelRef.current) {
-      supabase.removeChannel(channelRef.current);
-    }
+    // Realtime returns the existing channel for a repeated topic and throws when
+    // callbacks are added after subscribe(), so every subscription needs its own.
+    const suffix = Math.random().toString(36).slice(2);
 
-    const channel = supabase
-      .channel(`notifications-${userId}`)
+    return supabase
+      .channel(`notifications-${userId}-${suffix}`)
       .on(
         'postgres_changes',
         {
@@ -203,6 +242,7 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
             }
             return [newNotification, ...prev];
           });
+          setUnreadCount(prev => prev + 1);
           
           if ('Notification' in window && window.Notification.permission === 'granted') {
             new window.Notification(newNotification.title, {
@@ -214,41 +254,30 @@ export function useNotifications(options: UseNotificationsOptions = {}): UseNoti
         }
       )
       .subscribe();
-
-    channelRef.current = channel;
   }, [supabase]);
 
   useEffect(() => {
     let isMounted = true;
-    let channelCleanup: (() => void) | null = null;
+    let channel: ReturnType<typeof setupRealtimeSubscription> = null;
 
     const init = async () => {
       await fetchNotifications(0, false);
       if (!isMounted) return;
-      
-      setupRealtimeSubscription();
 
-      if (channelRef.current) {
-        channelCleanup = () => {
-          supabase.removeChannel(channelRef.current!);
-        };
-      }
+      channel = setupRealtimeSubscription();
     };
 
-    init();
+    init().catch(err => {
+      console.error('Error subscribing to notifications:', err);
+    });
     
     return () => {
       isMounted = false;
-      if (channelCleanup) {
-        channelCleanup();
-      }
-      if (channelRef.current) {
-        supabase.removeChannel(channelRef.current);
+      if (channel) {
+        supabase.removeChannel(channel);
       }
     };
   }, [supabase, fetchNotifications, setupRealtimeSubscription]);
-
-  const unreadCount = notifications.filter(n => !n.is_read).length;
 
   return {
     notifications,

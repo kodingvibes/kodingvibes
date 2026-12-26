@@ -102,6 +102,7 @@ supabase db push
 - ✅ Verificación de `is_admin` en el frontend
 - ✅ Solo usuarios autenticados pueden editar
 - ✅ Las políticas RLS previenen acceso no autorizado
+- ✅ El límite de 15 minutos lo aplica también la base de datos (trigger `guard_post_update`), salvo para admins y borradores
 - ✅ Los cambios requieren sesión activa
 
 ## Interfaz de Usuario

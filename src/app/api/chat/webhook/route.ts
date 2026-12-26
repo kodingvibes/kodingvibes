@@ -4,6 +4,9 @@ import { verifyWebhookSignature } from '@/lib/webhook'
 
 export const dynamic = 'force-dynamic'
 
+const MAX_MENTIONS = 50
+const MAX_MESSAGE_LENGTH = 500
+
 interface WebhookPayload {
   event: string
   data: {
@@ -41,7 +44,10 @@ export async function POST(request: Request) {
   }
 
   const data = payload.data
-  if (!data?.mentioned_user_emails?.length) {
+  const mentionedEmails = Array.isArray(data?.mentioned_user_emails)
+    ? [...new Set(data.mentioned_user_emails.filter((email) => typeof email === 'string' && email))].slice(0, MAX_MENTIONS)
+    : []
+  if (!mentionedEmails.length) {
     return NextResponse.json({ ok: true, ignored: 'no mentions' })
   }
 
@@ -54,7 +60,7 @@ export async function POST(request: Request) {
   const { data: kodingvibesUsers, error: usersErr } = await supabase
     .from('users')
     .select('id, email')
-    .in('email', data.mentioned_user_emails)
+    .in('email', mentionedEmails)
 
   if (usersErr) {
     console.error('[chat/webhook] error buscando usuarios mencionados:', usersErr.message)
@@ -63,6 +69,26 @@ export async function POST(request: Request) {
 
   if (!kodingvibesUsers?.length) {
     return NextResponse.json({ ok: true, ignored: 'no kodingvibes users matched' })
+  }
+
+  // late.sh reintenta los envíos y la firma no caduca, así que el mismo mensaje
+  // puede llegar varias veces: solo se avisa a quien aún no tiene el aviso.
+  const { data: alreadyNotified, error: existingErr } = await supabase
+    .from('notifications')
+    .select('user_id')
+    .in('user_id', kodingvibesUsers.map((u) => u.id))
+    .eq('metadata->>source', 'late.sh/chat')
+    .eq('metadata->>message_id', String(data.id))
+
+  if (existingErr) {
+    console.error('[chat/webhook] error comprobando duplicados:', existingErr.message)
+    return NextResponse.json({ error: 'No se pudieron comprobar las notificaciones' }, { status: 500 })
+  }
+
+  const notifiedIds = new Set((alreadyNotified ?? []).map((n) => n.user_id))
+  const recipients = kodingvibesUsers.filter((u) => !notifiedIds.has(u.id))
+  if (!recipients.length) {
+    return NextResponse.json({ ok: true, ignored: 'already notified' })
   }
 
   // Look up sender's name for the notification
@@ -77,11 +103,11 @@ export async function POST(request: Request) {
   // Create a notification per mentioned user. We use 'reply' as the type
   // since the existing CHECK constraint is (upvote, comment, reply) and
   // a chat mention semantically is closer to a reply than a comment.
-  const rows = kodingvibesUsers.map((u) => ({
+  const rows = recipients.map((u) => ({
     user_id: u.id,
     type: 'reply',
     title: `${senderName} te mencionó en ${data.channel_name}`,
-    message: data.content,
+    message: String(data.content ?? '').slice(0, MAX_MESSAGE_LENGTH),
     actor_id: sender?.id || null,
     actor_name: senderName,
     is_read: false,

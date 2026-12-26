@@ -14,3 +14,5 @@
 - Dev server: `npm run dev`
 - Build: `npm run build`
 - Lint: `npm run lint`
+- Internal links use `@/i18n/navigation`, not `next/link`; `/api/*` and external URLs use a plain `<a>`.
+- Architecture, database rules and migration order are documented in `CLAUDE.md`.

@@ -1,11 +1,11 @@
 import { setRequestLocale } from 'next-intl/server'
-import Link from 'next/link'
-import { Hash, Plus, Users, Globe, Lock } from 'lucide-react'
+import { Link } from '@/i18n/navigation'
+import { Hash, Plus, Users, Globe } from 'lucide-react'
 import GroupCard, { type GroupWithMembership } from '@/components/GroupCard'
 import { createClient } from '@/lib/supabase/server'
-import { getActiveGroups } from '@/lib/public-data'
+import { getActiveGroups, type Group } from '@/lib/public-data'
 
-type MembershipRow = { group_id: string; role: string }
+type MembershipRow = { group_id: string; role: string; groups: Group | null }
 
 type Props = {
   params: Promise<{ locale: string }>
@@ -37,24 +37,28 @@ export default async function GroupsPage({ params }: Props) {
   if (user) {
     const { data: memberships } = await supabase
       .from('group_members')
-      .select('group_id, role')
+      .select('group_id, role, groups(*)')
       .eq('user_id', user.id)
 
-    const membershipMap = new Map(
-      ((memberships ?? []) as MembershipRow[]).map((m) => [m.group_id, m.role])
-    )
+    const membershipRows = (memberships ?? []) as unknown as MembershipRow[]
+    const membershipMap = new Map(membershipRows.map((m) => [m.group_id, m.role]))
 
     visibleGroups = groups.map((group) => ({
       ...group,
       is_member: membershipMap.has(group.id),
       member_role: membershipMap.get(group.id),
+      is_creator: group.created_by === user.id,
     }))
 
-    myGroups = visibleGroups.filter((group) => group.is_member)
+    // From the memberships and not from `visibleGroups`: the shared list is read
+    // anonymously, so it never contains private channels.
+    myGroups = membershipRows
+      .filter((m) => m.groups?.is_active)
+      .map((m) => ({ ...m.groups!, is_member: true, member_role: m.role, is_creator: m.groups!.created_by === user.id }))
+      .sort((a, b) => (b.post_count ?? 0) - (a.post_count ?? 0))
   }
 
   const publicGroups = visibleGroups.filter((group) => group.is_public)
-  const privateGroups = visibleGroups.filter((group) => !group.is_public)
 
   return (
     <main className="min-h-screen bg-background">
@@ -71,11 +75,11 @@ export default async function GroupsPage({ params }: Props) {
             </p>
           </div>
           <Link
-            href={`/${locale}/channels/create`}
+            href="/channels/create"
             className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-6 py-3 rounded-full font-semibold hover:opacity-90 transition-opacity"
           >
             <Plus className="h-5 w-5" />
-            Solicitar nuevo canal
+            Crear canal
           </Link>
         </div>
 
@@ -88,7 +92,7 @@ export default async function GroupsPage({ params }: Props) {
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {myGroups.map((group) => (
-                <GroupCard key={group.id} group={group} locale={locale} />
+                <GroupCard key={group.id} group={group} />
               ))}
             </div>
           </div>
@@ -103,31 +107,13 @@ export default async function GroupsPage({ params }: Props) {
           {publicGroups.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {publicGroups.map((group) => (
-                <GroupCard key={group.id} group={group} locale={locale} />
+                <GroupCard key={group.id} group={group} />
               ))}
             </div>
           ) : (
             <p className="text-muted-foreground">No hay canales públicos disponibles</p>
           )}
         </div>
-
-        {/* Private Groups */}
-        {privateGroups.length > 0 && (
-          <div>
-            <h2 className="text-xl font-semibold text-foreground mb-4 flex items-center gap-2">
-              <Lock className="h-5 w-5 text-orange-500" />
-              Canales Privados
-            </h2>
-            <p className="text-sm text-muted-foreground mb-4">
-              Los canales privados requieren unirse para ver su contenido
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {privateGroups.map((group) => (
-                <GroupCard key={group.id} group={group} locale={locale} />
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </main>
   )

@@ -10,6 +10,7 @@ import {
   unsubscribeFromPushNotifications 
 } from '@/lib/push-notifications';
 import { VAPID_PUBLIC_KEY } from '@/config/push-notifications';
+import { createClient } from '@/lib/supabase/client';
 
 interface PushNotificationPromptProps {
   onClose?: () => void;
@@ -26,7 +27,17 @@ export function PushNotificationPrompt({ onClose }: PushNotificationPromptProps)
   const [showPrompt, setShowPrompt] = useState(false);
 
   useEffect(() => {
-    checkInitialStatus();
+    // Solo para usuarios con sesión: sin ella no se puede guardar la suscripción.
+    const { data: { subscription } } = createClient().auth.onAuthStateChange((event, session) => {
+      if (!session) {
+        setStatus(null);
+        setShowPrompt(false);
+      } else if (event === 'INITIAL_SESSION') {
+        // Fuera del callback: consultar Supabase dentro de él se bloquea.
+        setTimeout(checkInitialStatus, 0);
+      }
+    });
+    return () => subscription.unsubscribe();
   }, []);
 
   const checkInitialStatus = async () => {
@@ -130,6 +141,7 @@ export function PushNotificationPrompt({ onClose }: PushNotificationPromptProps)
         </div>
         <button
           onClick={handleDismiss}
+          aria-label="Cerrar"
           className="p-1 hover:bg-muted rounded-md transition-colors"
         >
           <X className="h-4 w-4" />

@@ -6,9 +6,14 @@
  *   lossless without bigger files; the savings aren't worth it). Other PNGs go WebP.
  * - GIFs are skipped (sharp doesn't handle animated GIFs well).
  * - The output filename is `originalBaseName.webp` (or kept as PNG if it had alpha).
- * - The original is deleted on success.
- * - A mapping file (rename-map.json) is written with old URL -> new URL so
- *   scripts/rewrite-image-urls.js can update the DB.
+ * - Files are only replaced when the savings are at least 5%.
+ * - Renamed originals are NOT deleted: the DB still points at them until
+ *   scripts/rewrite-image-urls.js runs, and posts/comments may embed the URL in
+ *   their Markdown, which that script does not rewrite. Delete them by hand
+ *   once nothing references the old URL.
+ * - A mapping file (rename-map.json) with old URL -> new URL is updated after
+ *   every file (keeping entries from earlier runs) so an interrupted run loses
+ *   nothing and scripts/rewrite-image-urls.js can update the DB.
  *
  * Requires: SUPABASE_SERVICE_ROLE_KEY in .env.local
  * Usage: node scripts/compress-existing-images.js
@@ -66,7 +71,7 @@ async function compressImage(buffer) {
 function buildNewName(oldName, hasAlpha) {
   const ext = path.extname(oldName).toLowerCase()
   if (ext === '.gif') return null // skip gifs
-  const base = oldName.slice(0, -ext.length)
+  const base = ext ? oldName.slice(0, -ext.length) : oldName
   return hasAlpha ? `${base}.png` : `${base}.webp`
 }
 
@@ -107,32 +112,30 @@ async function processFile(filename) {
   const newSize = newBuffer.length
   const savings = originalSize === 0 ? 0 : ((originalSize - newSize) / originalSize) * 100
 
-  if (newName === filename && savings < SAVINGS_THRESHOLD) {
-    return { success: true, skipped: true, originalSize, compressedSize: newSize, reason: 'no rename + <5%' }
+  if (savings < SAVINGS_THRESHOLD) {
+    return { success: true, skipped: true, originalSize, compressedSize: newSize, reason: `ahorro <${SAVINGS_THRESHOLD}%` }
   }
 
-  // Upload new
+  // Overwrite only the file itself, never another image that shares the base name
   const { error: upErr } = await supabase.storage
     .from(BUCKET_NAME)
-    .upload(newName, newBuffer, { contentType: hasAlpha ? 'image/png' : 'image/webp', upsert: true })
+    .upload(newName, newBuffer, { contentType: hasAlpha ? 'image/png' : 'image/webp', upsert: newName === filename })
   if (upErr) return { success: false, error: `upload: ${upErr.message}` }
-
-  // Delete old (skip if same name)
-  if (newName !== filename) {
-    const { error: delErr } = await supabase.storage
-      .from(BUCKET_NAME)
-      .remove([filename])
-    if (delErr) {
-      // Don't roll back — new file is fine, old one is orphan we can clean later
-      console.warn(`    warn: no se pudo borrar el original: ${delErr.message}`)
-    }
-  }
 
   return { success: true, newName, originalSize, compressedSize: newSize, savings }
 }
 
 function publicUrlFor(name) {
   return `${supabaseUrl}/storage/v1/object/public/${BUCKET_NAME}/${name}`
+}
+
+async function readRenameMap() {
+  try {
+    return JSON.parse(await fs.readFile(MAP_PATH, 'utf8'))
+  } catch (e) {
+    if (e.code === 'ENOENT') return {}
+    throw new Error(`No se pudo leer ${MAP_PATH}: ${e.message}`)
+  }
 }
 
 async function main() {
@@ -142,13 +145,24 @@ async function main() {
   console.log(`Encontrados ${files.length} archivos\n`)
 
   const stats = { total: files.length, processed: 0, skipped: 0, failed: 0, original: 0, compressed: 0 }
-  const renameMap = {}
+  const renameMap = await readRenameMap()
 
   for (let i = 0; i < files.length; i++) {
     const filename = files[i]
     process.stdout.write(`[${i + 1}/${files.length}] ${filename} ... `)
 
-    const r = await processFile(filename)
+    if (renameMap[publicUrlFor(filename)]) {
+      stats.skipped++
+      console.log('skip (ya convertido)')
+      continue
+    }
+
+    let r
+    try {
+      r = await processFile(filename)
+    } catch (e) {
+      r = { success: false, error: e.message }
+    }
 
     if (!r.success) {
       stats.failed++
@@ -170,6 +184,7 @@ async function main() {
       const oldUrl = publicUrlFor(filename)
       const newUrl = publicUrlFor(r.newName)
       renameMap[oldUrl] = newUrl
+      await fs.writeFile(MAP_PATH, JSON.stringify(renameMap, null, 2))
       console.log(`${formatBytes(r.originalSize)} -> ${formatBytes(r.compressedSize)} (-${r.savings.toFixed(1)}%) [renamed]`)
     } else {
       console.log(`${formatBytes(r.originalSize)} -> ${formatBytes(r.compressedSize)} (-${r.savings.toFixed(1)}%)`)
@@ -177,8 +192,6 @@ async function main() {
 
     await new Promise((res) => setTimeout(res, 150))
   }
-
-  await fs.writeFile(MAP_PATH, JSON.stringify(renameMap, null, 2))
 
   console.log('\n' + '='.repeat(60))
   console.log('RESUMEN')

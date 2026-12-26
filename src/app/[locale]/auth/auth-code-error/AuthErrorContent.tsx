@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@/i18n/navigation'
 import { useEffect, useState } from 'react'
 import { AlertCircle, ArrowLeft } from 'lucide-react'
 
@@ -16,7 +16,7 @@ export default function AuthErrorContent() {
   const getErrorMessage = (errorCode: string | null) => {
     switch (errorCode) {
       case 'no-code':
-        return 'No se recibi&oacute; el c&oacute;digo de autorizaci&oacute;n de Google.'
+        return 'No se recibió el código de autorización de Google.'
       case 'unexpected':
         return 'Ocurrió un error inesperado durante la autenticación.'
       default:

@@ -47,6 +47,10 @@ Se agregaron los siguientes tipos:
 
 ## Funciones de Base de Datos
 
+Las cuatro funciones de administración exigen que la **sesión** sea de un admin
+global. El parámetro `admin_id` se conserva por compatibilidad y se ignora: quien
+queda registrado es siempre el usuario de la sesión.
+
 ### `approve_moderation_request(request_id, admin_id, notes?)`
 Aprueba una petición de moderación y elimina el post.
 - Marca el post como eliminado
@@ -61,6 +65,7 @@ Rechaza una petición de moderación.
 ### `ban_user(target_user_id, admin_id, ban_reason, ban_type, expires_at?)`
 Suspende a un usuario.
 - Desactiva bans anteriores
+- Un ban temporal necesita una fecha de expiración futura
 - Crea nuevo ban (permanente o temporal)
 - Notifica al usuario sobre la suspensión
 - Retorna el ID del ban creado
@@ -74,15 +79,27 @@ Remueve la suspensión de un usuario.
 ### `is_user_banned(check_user_id)`
 Verifica si un usuario está actualmente suspendido.
 - Valida bans permanentes
-- Verifica si bans temporales han expirado
-- Auto-desactiva bans expirados
+- Un ban temporal cuenta solo mientras no haya expirado
 - Retorna boolean
+- Solo la usan los triggers, otras funciones y la service role; no se puede llamar desde el navegador
+
+## Qué impide una suspensión
+
+Un usuario suspendido no puede crear posts, comentarios, votos, canales ni eventos.
+Lo aplican triggers en la base de datos (y la propia función `create_group()`), así
+que también vale para la API de bots. El error es `Tu cuenta está suspendida`
+(código `42501`).
+
+Lo que **no** impide:
+- Iniciar sesión y leer contenido.
+- Editar o eliminar su contenido anterior, con las reglas habituales.
+- Cambiar su perfil o unirse a canales públicos.
 
 ## Panel de Administración
 
 ### Nueva Página: `/admin`
 
-**URL**: `/admin/page.tsx`
+**Archivo**: `src/app/[locale]/admin/page.tsx`
 **Acceso**: Solo administradores globales
 
 #### Secciones:
@@ -102,7 +119,7 @@ Verifica si un usuario está actualmente suspendido.
 - Botón para remover suspensión
 
 **3. Gestión de Usuarios**
-- Búsqueda de usuarios por email, username o nombre
+- Búsqueda de usuarios por email, username o nombre, con `admin_search_users()` (única vía de leer emails)
 - Información detallada de usuarios
 - Botón para suspender usuarios
 - Indicador de usuarios admin
@@ -126,6 +143,9 @@ Permite configurar:
 4. Copiar y pegar el contenido de:
    supabase/migrations/20260204000008_add_moderation_and_bans.sql
 5. Ejecutar la query
+6. Repetir con supabase/migrations/20261226120000_security_hardening_and_direct_channels.sql
+   y 20261226121000_integrity_notifications_events_indexes.sql, que son las que
+   aplican las suspensiones y comprueban la sesión del admin
 ```
 
 **Opción B: CLI de Supabase**
@@ -142,9 +162,12 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 ## Flujo de Trabajo
 
 ### Moderadores de Grupo
-1. Identifican un post problemático
-2. Crean una petición de moderación con motivo
-3. Reciben notificación cuando el admin aprueba/rechaza
+Los moderadores de un canal **no** pueden editar ni eliminar posts de otros. Pueden
+crear una petición de moderación con un motivo, que revisa un admin global, y
+reciben una notificación con el resultado.
+
+La app todavía no tiene un botón para crear peticiones: la tabla y la política
+existen, pero hoy solo se pueden insertar por la API de Supabase.
 
 ### Administradores Globales
 1. Acceden a `/admin`
@@ -154,7 +177,7 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 5. Gestionan suspensiones de usuarios si es necesario
 
 ### Suspensiones
-- **Temporales**: Se desactivan automáticamente al expirar
+- **Temporales**: Dejan de tener efecto al expirar (la fila sigue con `is_active = true`)
 - **Permanentes**: Requieren intervención manual para remover
 - **Notificaciones**: Usuario recibe notificación al ser suspendido/desbaneado
 
@@ -164,7 +187,7 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 
 **`moderation_requests`:**
 - SELECT: Admins globales, moderadores del grupo, o creador de la petición
-- INSERT: Solo moderadores/admins del grupo
+- INSERT: Solo moderadores/admins del grupo, en su propio nombre y para posts de ese grupo
 - UPDATE: Solo admins globales
 
 **`user_bans`:**
@@ -175,7 +198,6 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 
 - Admins no pueden banearse a sí mismos
 - Solo un ban activo por usuario (bans anteriores se desactivan)
-- Bans temporales expirados se marcan automáticamente como inactivos
 - Las peticiones de moderación requieren estar en un grupo con permisos
 
 ## Interfaz de Usuario
@@ -209,14 +231,13 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 3. `src/types/notifications.ts` - Nuevos tipos de notificaciones
 
 ### Páginas
-4. `src/app/admin/page.tsx` - Nueva página de administración
+4. `src/app/[locale]/admin/page.tsx` - Nueva página de administración
 
 ## Testing
 
 ### Como Moderador de Grupo
-1. Ir a un post en tu grupo
-2. Solicitar eliminación con motivo
-3. Verificar notificación de aprobación/rechazo
+1. Insertar una fila en `moderation_requests` con la sesión del moderador (no hay botón en la app)
+2. Verificar notificación de aprobación/rechazo
 
 ### Como Admin Global
 1. Acceder a `/admin`
@@ -225,7 +246,8 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 4. Buscar usuario
 5. Suspender usuario (temporal o permanente)
 6. Verificar notificaciones enviadas
-7. Remover suspensión
+7. Comprobar que el usuario suspendido no puede publicar, comentar ni votar
+8. Remover suspensión
 
 ### Verificar Notificaciones
 - Usuario suspendido recibe notificación con tipo y motivo
@@ -242,15 +264,16 @@ Asegúrate de que las políticas RLS estén habilitadas para:
 
 ## Notas Importantes
 
-- Las suspensiones no borran los datos del usuario, solo restringen acceso
+- Las suspensiones no borran los datos del usuario ni su contenido, solo le impiden crear contenido nuevo
 - Los posts "eliminados" son soft deletes (recuperables)
 - Todas las acciones son auditables con timestamps y user_ids
 - Las notificaciones se envían automáticamente a través de funciones de PostgreSQL
-- Los bans temporales se auto-desactivan al expirar (verificación en `is_user_banned`)
+- Los bans temporales dejan de aplicarse al expirar (`is_user_banned` compara `expires_at`)
 
 ## Rollback
 
-Si necesitas revertir esta migración:
+Si necesitas revertir esta migración, elimina antes los triggers
+`trigger_reject_banned_author` y `create_group()`, que dependen de `is_user_banned`:
 
 ```sql
 -- Eliminar funciones

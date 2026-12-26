@@ -1,6 +1,10 @@
+import { NextResponse } from 'next/server'
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 const readRateLimitMap = new Map<string, { count: number; resetTime: number }>()
+const RATE_LIMIT_MAX_ENTRIES = 5000
+const BOT_MAX_PAGE = 10000
 
 export const BOT_MAX_PER_PAGE = 10
 
@@ -56,6 +60,9 @@ export function parseBotPagination(searchParams: URLSearchParams): {
     if (!Number.isInteger(page) || page < 1) {
       return { error: 'page debe ser un entero mayor o igual a 1' }
     }
+    if (page > BOT_MAX_PAGE) {
+      return { error: `page no puede ser mayor que ${BOT_MAX_PAGE}` }
+    }
   }
 
   let perPage = BOT_MAX_PER_PAGE
@@ -105,6 +112,13 @@ export function checkBotReadRateLimit(
   const record = readRateLimitMap.get(key)
 
   if (!record || now > record.resetTime) {
+    // Se borra antes de insertar para que el orden del Map siga el de
+    // expiración: así las entradas más antiguas quedan siempre al principio.
+    readRateLimitMap.delete(key)
+    for (const [oldKey, old] of readRateLimitMap) {
+      if (now <= old.resetTime && readRateLimitMap.size < RATE_LIMIT_MAX_ENTRIES) break
+      readRateLimitMap.delete(oldKey)
+    }
     readRateLimitMap.set(key, { count: 1, resetTime: now + windowMs })
     return { allowed: true }
   }
@@ -116,4 +130,44 @@ export function checkBotReadRateLimit(
 
   record.count += 1
   return { allowed: true }
+}
+
+/** Primer filtro en memoria (por instancia) para las escrituras. Devuelve la respuesta 429 o null. */
+export function limitBotRequests(apiKeyId: string, action: string, maxRequests: number): NextResponse | null {
+  const limit = checkBotReadRateLimit(apiKeyId, action, maxRequests)
+  if (limit.allowed) return null
+
+  return NextResponse.json(
+    { error: 'Demasiadas solicitudes para el bot' },
+    {
+      status: 429,
+      headers: { 'Retry-After': String(limit.retryAfterSeconds || 60) },
+    }
+  )
+}
+
+interface BotPageResult<T> {
+  data: T[] | null
+  error: { code?: string } | null
+  count: number | null
+}
+
+/**
+ * PostgREST responde PGRST103 (416), sin total, cuando la página pedida está
+ * más allá del final. Eso es una página vacía, no un error: se repite la
+ * consulta desde el principio solo para conocer el total.
+ */
+export async function fetchBotPage<T>(
+  run: (from: number, to: number) => PromiseLike<BotPageResult<T>>,
+  from: number,
+  to: number
+): Promise<{ rows: T[]; total: number; failed: boolean }> {
+  const result = await run(from, to)
+
+  if (result.error?.code === 'PGRST103') {
+    const first = await run(0, 0)
+    return { rows: [], total: first.count ?? 0, failed: Boolean(first.error) }
+  }
+
+  return { rows: result.data ?? [], total: result.count ?? 0, failed: Boolean(result.error) }
 }

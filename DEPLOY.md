@@ -105,6 +105,20 @@ push a main
   proyecto, así que el build de CI ve los mismos `NEXT_PUBLIC_*` que un deploy
   hecho desde el dashboard.
 
+## Migraciones de diciembre de 2026
+
+Ningún workflow aplica migraciones: se hace a mano en Supabase, en este orden.
+
+1. Crear un secreto aleatorio y guardarlo con el **mismo valor** en Vault
+   (`notify_webhook_secret`) y en los secretos de Edge Functions
+   (`NOTIFY_WEBHOOK_SECRET`).
+2. Aplicar `20261226120000` y `20261226121000`. Son compatibles con la app anterior.
+3. Desplegar la función `notify-email`. Desde ese momento rechaza las llamadas sin el
+   secreto, así que antes del paso 2 dejaría de enviar emails.
+4. Desplegar la app.
+5. Aplicar `20261226130000`, que cierra la lectura de `users.email`. Aplicarla antes
+   rompe el feed y los posts de la app anterior.
+
 ## Verificar un despliegue
 
 ```bash

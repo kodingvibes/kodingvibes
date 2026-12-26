@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@/i18n/navigation'
 import ChannelPicker from '@/components/ChannelPicker'
 import type { Tables } from '@/types/database'
 
@@ -55,12 +55,12 @@ export default function ChannelSelector({
         <p className="text-xs text-muted-foreground mt-2">
           Publicando en: <span className="font-medium text-foreground">{selectedGroup.name}</span>
           {selectedGroup.slug !== 'general' && (
-            <a
+            <Link
               href={`/channel/${selectedGroup.slug}`}
               className="ml-2 text-primary hover:underline"
             >
               Ver canal
-            </a>
+            </Link>
           )}
         </p>
       )}

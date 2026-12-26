@@ -1,3 +1,11 @@
+/**
+ * Escapa los comodines de un valor para usarlo con `.ilike()`. PostgREST
+ * convierte `*` en `%`, por eso también se escapa.
+ */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_*]/g, '\\$&')
+}
+
 export function getPublicProfileIdentifier(
   username?: string | null,
   userId?: string | null
