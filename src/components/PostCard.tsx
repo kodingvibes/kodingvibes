@@ -1,8 +1,9 @@
 'use client'
 
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import { AutoHeight } from './motion/AutoHeight'
 import { FadeImage } from './motion/FadeImage'
+import { useGlitchReveal } from './motion/useGlitchReveal'
 import { Link } from '@/i18n/navigation'
 import VoteButtons from './VoteButtons'
 import PostActions from './PostActions'
@@ -67,6 +68,8 @@ function PostCard({
   votesReady,
 }: PostCardProps) {
   const [deleted, setDeleted] = useState(false)
+  const articleRef = useRef<HTMLElement>(null)
+  useGlitchReveal(articleRef)
 
   const botName = post.is_bot_post ? post.bot_name?.trim() : null
   const author = botName || `@${post.users?.username || post.users?.name || 'anónimo'}`
@@ -82,7 +85,9 @@ function PostCard({
 
   const image = post.image_url && (
     <div
-      className={`aspect-[1200/630] overflow-hidden rounded-xl bg-muted ${
+      // Las capas de color del glitch repiten la imagen (ver globals.css).
+      style={{ '--glitch-image': `url(${JSON.stringify(post.image_url)})` } as React.CSSProperties}
+      className={`glitch-image pointer-events-none relative aspect-[1200/630] overflow-hidden rounded-xl bg-muted ${
         featured ? 'mt-4' : 'mt-3 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:self-start'
       }`}
     >
@@ -111,7 +116,7 @@ function PostCard({
     <AutoHeight id="post">
     {/* El enlace del título cubre toda la fila (after:inset-0). Los demás
         controles van en z-10 para quedar por encima. */}
-    <article className="group relative border-b border-border py-5 sm:py-6">
+    <article ref={articleRef} className="glitch-post group relative border-b border-border py-5 sm:py-6">
       <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
         {showChannel && post.groups && (
           <Link

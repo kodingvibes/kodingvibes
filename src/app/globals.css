@@ -188,6 +188,11 @@
     font-family: var(--font-display), var(--font-body), system-ui, sans-serif;
     letter-spacing: -0.03em;
   }
+  /* El margen compensa el interletrado negativo, que recortaría la última letra. */
+  .gradient-text {
+    @apply bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 bg-clip-text text-transparent;
+    padding-right: 0.06em;
+  }
   .no-scrollbar {
     scrollbar-width: none;
   }
@@ -359,6 +364,63 @@ details[open] > :not(summary) { animation: panel-in 200ms var(--ease-out); }
 .roll-out-up { animation: roll-out-up 220ms var(--ease-out) forwards; }
 .roll-out-down { animation: roll-out-down 220ms var(--ease-out) forwards; }
 .vote-pop { animation: vote-pop 280ms var(--ease-spring); }
+
+/* ---- Glitch de los posts al aparecer (ver motion/useGlitchReveal) ----
+   Desplaza y separa colores, sin destellos de brillo. */
+@keyframes glitch-slices {
+  0% { opacity: 0; clip-path: inset(38% 0 48% 0); transform: translateX(-10px); }
+  12% { opacity: 1; clip-path: inset(8% 0 66% 0); transform: translateX(9px); }
+  26% { clip-path: inset(58% 0 10% 0); transform: translateX(-7px); }
+  40% { clip-path: inset(20% 0 26% 0); transform: translateX(5px); }
+  54% { clip-path: inset(0 0 34% 0); transform: translateX(-3px); }
+  68% { clip-path: inset(0); transform: translateX(2px); }
+  82%, 100% { clip-path: inset(0); transform: none; }
+}
+@keyframes glitch-text {
+  0% { text-shadow: -5px 0 var(--glitch-a), 5px 0 var(--glitch-b); }
+  25% { text-shadow: 4px 0 var(--glitch-a), -4px 0 var(--glitch-b); }
+  50% { text-shadow: -3px 0 var(--glitch-a), 3px 0 var(--glitch-b); }
+  75% { text-shadow: 2px 0 var(--glitch-a), -2px 0 var(--glitch-b); }
+  100% { text-shadow: 0 0 transparent, 0 0 transparent; }
+}
+@keyframes glitch-layer {
+  0% { clip-path: inset(12% 0 70% 0); transform: translateX(-4%); }
+  20% { clip-path: inset(64% 0 12% 0); transform: translateX(3.5%); }
+  40% { clip-path: inset(30% 0 48% 0); transform: translateX(-3%); }
+  60% { clip-path: inset(78% 0 6% 0); transform: translateX(2%); }
+  80% { clip-path: inset(4% 0 84% 0); transform: translateX(-1%); }
+  100% { clip-path: inset(50% 0 50% 0); transform: none; }
+}
+
+:root { --glitch-a: rgb(0 190 214 / 0.85); --glitch-b: rgb(255 32 120 / 0.8); }
+
+.glitch-post[data-glitch='wait']:not(:focus-within) { opacity: 0; }
+.glitch-post[data-glitch='run'] { animation: glitch-slices 520ms steps(1, end); }
+.glitch-post[data-glitch='run'] h2 { animation: glitch-text 520ms steps(1, end); }
+
+.glitch-image[data-glitch='run']::before,
+.glitch-image[data-glitch='run']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background-image: linear-gradient(var(--glitch-a), var(--glitch-a)), var(--glitch-image);
+  background-size: cover;
+  background-position: center;
+  background-blend-mode: multiply;
+  animation: glitch-layer 520ms steps(1, end) both;
+}
+.glitch-image[data-glitch='run']::after {
+  background-image: linear-gradient(var(--glitch-b), var(--glitch-b)), var(--glitch-image);
+  animation-direction: reverse;
+}
+
+@media print {
+  .glitch-post[data-glitch] { opacity: 1; animation: none; }
+}
 
 /* La mueve motion/NavProgress. */
 .nav-progress {
