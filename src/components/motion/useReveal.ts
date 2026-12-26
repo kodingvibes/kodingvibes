@@ -29,7 +29,7 @@ const getObserver = () => {
  * esperan a aparecer en ella para entrar. Los demás entran solo con CSS, desde
  * el primer pintado y también sin JavaScript.
  */
-export function useReveal(ref: RefObject<HTMLElement>) {
+export function useReveal(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const element = ref.current
     if (!element || typeof IntersectionObserver === 'undefined' || !canAnimate()) return

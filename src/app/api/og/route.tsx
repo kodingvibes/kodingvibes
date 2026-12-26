@@ -1,5 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
+import type { ReactElement } from 'react';
 import { toGitHubRawUrl } from '@/lib/github';
 import { getMarkdownImageUrls } from '@/lib/markdown-images';
 
@@ -142,7 +143,7 @@ async function loadImageData(imageUrl: string): Promise<string | null> {
   }
 }
 
-async function createPngResponse(image: JSX.Element) {
+async function createPngResponse(image: ReactElement) {
   const rendered = new ImageResponse(image, {
     width: OG_WIDTH,
     height: OG_HEIGHT,
