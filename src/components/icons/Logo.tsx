@@ -57,7 +57,9 @@ export function LogoFull({ className = '', size = 32 }: LogoProps) {
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <Logo size={size} />
-      <span className="font-display text-base font-semibold">KodingVibes</span>
+      <span className="font-display text-base font-semibold">
+        Koding<span className="gradient-text">Vibes</span>
+      </span>
     </div>
   )
 }
